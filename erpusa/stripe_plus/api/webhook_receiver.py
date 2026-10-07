@@ -573,17 +573,24 @@ def validate_stripe_payout_data(doc, api_key):
 
     # if there is a minimum balance, no notification will be sent
     # refunds and adjustments are not handled at the moment, error message will be sent via email
-    if not minimum_balance and (refunds or adjustments or (Decimal(total) / Decimal('100') != Decimal(str(doc.amount)))):
-        notify_error_to_user(
-            doc.name,
-            charges/100,
-            stripe_fees/100,
-            refunds/100,
-            adjustments/100,
-            total/100,
-            doc.amount,
-            True if (refunds or adjustments) else False
-        )
+    if (refunds or adjustments or (Decimal(total) / Decimal('100') != Decimal(str(doc.amount)))):
+        if not minimum_balance:
+            notify_error_to_user(
+                doc.name,
+                charges/100,
+                stripe_fees/100,
+                refunds/100,
+                adjustments/100,
+                total/100,
+                doc.amount,
+                True if (refunds or adjustments) else False
+            )
+        else:
+            notify_minimum_balance_error(
+                doc.name,
+                doc.amount,
+                minimum_balance
+            )
 
         return None, None
 
@@ -1055,6 +1062,39 @@ def notify_error_to_user(
         message=message,
         reference_doctype="Stripe Payout",
         reference_name=payout_id,
+        now=True
+    )
+
+def notify_minimum_balance_error(
+        payout_id,
+        stripe_total,
+        minimum_balance
+    ):
+    recipients = frappe.db.get_single_value("Stripe Plus Settings", "notification_recipients")
+    
+    if not recipients:
+        return
+
+    reference_name = payout_id + "_minimum_balance"
+    
+    if frappe.db.exists("Email Queue", {"reference_doctype": "Stripe Payout", "reference_name": reference_name}):
+        return
+
+    message = frappe.render_template(
+        "erpusa/templates/html/minimum_balance_error.html", {
+            "payout_id": payout_id,
+            "payout_url": get_url_to_form("Stripe Payout", payout_id),
+            "stripe_total": stripe_total,
+            "minimum_balance": minimum_balance
+        }
+    )
+    
+    frappe.sendmail(
+        recipients=recipients.split(),
+        subject=_("Stripe Payout Journal Entry failed"),
+        message=message,
+        reference_doctype="Stripe Payout",
+        reference_name=reference_name,
         now=True
     )
 

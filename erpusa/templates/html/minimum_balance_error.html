@@ -1,0 +1,42 @@
+{% set highlight = 'style="background-color: #fdfd96"' %}
+
+<table class="report-title" border="0" cellpadding="0" cellspacing="0" width="100%">
+    <tr>
+        <td>
+            <p><b>
+                <span>{{ _("The journal entry for payout ") }}</span>
+                <a href="{{payout_url}}" target="_blank">{{ payout_id }}</a>
+                <span>{{ _(" will need to be handled manually.") }}</span>
+            </p></b>
+        </td>
+    </tr>
+        <tr>
+        <td>
+            <p>
+                <span>{{ _("It appears that your account has a minimum balance set up, which Stripe Plus does not currently account for.") }}</span>
+                <span>{{ _("More details on this issue are provided below. ") }}</span>
+                <span>{{ _("We recommend checking your ") }}</span>
+                <a href="https://dashboard.stripe.com/payouts/{{payout_id}}" target="_blank">stripe.com</a>
+                <span>{{ _(" dashboard to verify the discrepancy and apply any necessary changes.") }}</span>
+            </p>
+        </td>
+    </tr>
+</table>
+<table class="table table-bordered text-medium" cellpadding="0" cellspacing="0" border="0" style="max-width: {{ max_width }}">
+    <thead>
+        <tr>
+            <th>Transaction</th>
+            <th class="text-right">Amount</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><b>{{ _("Stripe Total") }}</b></td>
+            <td class="text-right">{{ frappe.utils.fmt_money(stripe_total) }}</td>
+        </tr>
+        <tr>
+            <td><b>{{ _("Minimum Balance") }}</b></td>
+            <td class="text-right">{{ frappe.utils.fmt_money(minimum_balance)}}</td>
+        </tr>
+    </tbody>
+</table>
