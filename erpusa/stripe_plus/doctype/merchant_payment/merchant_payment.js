@@ -16,7 +16,7 @@ frappe.ui.form.on("Merchant Payment", {
 	},
 
       add_retry_pe_button(frm) {
-            if (!frm.is_new() && !frm.doc.associated_payment_entry) {
+            if (!frm.is_new() && !frm.doc.associated_payment_entry && frm.doc.associated_sales_invoice) {
                   const retry_pe = () => {
                         frm.call({
                               method: "retry_payment_entry",
@@ -36,17 +36,18 @@ frappe.ui.form.on("Merchant Payment", {
                   }
                   
                   frm.add_custom_button(__("Retry PE"), function() { 
-                        if (frm.doc.associated_subscription) {
-                              frappe.confirm(
-                                    __("This feature is not recommended for subscription payments. Retry PE anyways?"),
-                                    () => { retry_pe(); },
-                                    () => {}
-                              );
-                        }
-
-                        else {
-                              retry_pe();
-                        }
+                        frappe.db.get_value("Sales Invoice", frm.doc.associated_sales_invoice, "subscription").then((r) => {
+                              if (frm.doc.associated_subscription || (r.message && r.message.subscription)) {
+                                    frappe.confirm(
+                                          __("This feature is not recommended for subscription payments. Retry PE anyways?"),
+                                          () => { retry_pe(); },
+                                          () => {}
+                                    );
+                              }
+                              else {
+                                    retry_pe();
+                              }
+                        });
                   });
                   $('[data-label="Retry%20PE"]')
                   .attr("title", "Retry Payment Entry")
