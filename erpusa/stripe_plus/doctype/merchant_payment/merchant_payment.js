@@ -16,7 +16,7 @@ frappe.ui.form.on("Merchant Payment", {
 	},
 
       add_retry_pe_button(frm) {
-            if (!frm.is_new() && !frm.doc.associated_payment_entry && frm.doc.associated_sales_invoice) {
+            if (!frm.is_new() && !frm.doc.associated_payment_entry) {
                   const retry_pe = () => {
                         frm.call({
                               method: "retry_payment_entry",
@@ -24,30 +24,14 @@ frappe.ui.form.on("Merchant Payment", {
                               freeze_message: __("Retrying PE"),
                               doc: frm.doc
                         }).then((response) => {
-                              frm.reload_doc().then(() => {
-                                    if (response.message && response.message.success_message)  {
-                                          frappe.msgprint({
-                                                title: __("Payment Entry Creation Successful"),
-                                                message: response.message.success_message
-                                          });
-                                    }
-                              });
+                              console.log(response)
+                              frm.reload_doc();
+                              frm.scroll_to_field("associated_payment_entry");
                         });
                   }
                   
                   frm.add_custom_button(__("Retry PE"), function() { 
-                        frappe.db.get_value("Sales Invoice", frm.doc.associated_sales_invoice, "subscription").then((r) => {
-                              if (frm.doc.associated_subscription || (r.message && r.message.subscription)) {
-                                    frappe.confirm(
-                                          __("This feature is not recommended for subscription payments. Retry PE anyways?"),
-                                          () => { retry_pe(); },
-                                          () => {}
-                                    );
-                              }
-                              else {
-                                    retry_pe();
-                              }
-                        });
+                        retry_pe();
                   });
                   $('[data-label="Retry%20PE"]')
                   .attr("title", "Retry Payment Entry")
