@@ -738,10 +738,7 @@ def create_payment_entry(merchant_payment, display_errors=False):
             
             frappe.msgprint(
                 _("A Payment Entry already exists for this transaction: {payment_entry} and was automatically linked ")
-                .format(
-                    payment_entry=f'<a href="{get_url_to_form("Payment Entry", payment_entry)}">{payment_entry}</a>'
-                ),
-                alert=True
+                .format(payment_entry=f'<a href="{get_url_to_form("Payment Entry", payment_entry)}">{payment_entry}</a>')
             )
         return
     

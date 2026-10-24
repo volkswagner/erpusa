@@ -145,7 +145,7 @@ def process_invoice_object(data, type):
     
     create_payment_entry_from_stripe_invoice(data, subscription)
 
-def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_date=None, return_invoice_id=False):
+def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_date=None, return_payment_id=False, return_invoice_id=False):
     from erpusa.stripe_plus.api.webhook_receiver import create_update_stripe_transaction, get_charge_details, notify_error_to_user_merchant_payment
 
     api_key = get_api_key_secret(
@@ -168,8 +168,6 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
         charge_transaction_name = frappe.db.exists("Stripe Transaction", {"payment_intent": invoice.get("payment_intent")})
         merchant_payment_name = frappe.db.exists("Merchant Payment", {"source": charge_transaction_name})
         mp_doc = frappe.get_doc("Merchant Payment", merchant_payment_name)
-
-    frappe.log_error(str(mp_doc))
 
     if not mp_doc:
         return
@@ -194,8 +192,6 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
 
     payment_intent = frappe.db.get_value("Stripe Transaction", mp_doc.source, "payment_intent")
 
-    frappe.log_error(str(payment_intent))
-
     if not (invoice.get('status') == "paid" and not frappe.db.exists("Payment Entry", { "reference_no":  payment_intent})):
         return
     
@@ -217,7 +213,6 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
     cost_center = frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_cost_center")
     
     if sales_invoices:
-        frappe.log_error(str(sales_invoices[0]))
         # set the customer and associated subscription
         mp_doc.associated_sales_invoice = sales_invoices[0]
         mp_error_message = _("The Sales Invoice association failed.")
@@ -318,6 +313,9 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
 
     if not sales_invoices:
         notify_user_advance_payment(mp_doc, pe_doc.reference_no)
+
+    if return_payment_id:
+        return pe_doc.name
         
     if return_invoice_id:
         if sales_invoices:

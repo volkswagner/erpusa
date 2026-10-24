@@ -16,7 +16,7 @@ frappe.ui.form.on("Merchant Payment", {
 	},
 
       add_retry_pe_button(frm) {
-            if (!frm.is_new() && !frm.doc.associated_payment_entry) {
+            if (!frm.is_new() && !frm.doc.associated_payment_entry && frm.doc.associated_sales_invoice) {
                   const retry_pe = () => {
                         frm.call({
                               method: "retry_payment_entry",
