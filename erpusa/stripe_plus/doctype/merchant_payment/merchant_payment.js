@@ -13,6 +13,7 @@ frappe.ui.form.on("Merchant Payment", {
             __("Notice: Card and online payments are processed instantly, while ACH Debit Cards (us_bank_account) may take 3-5 business days."), "yellow"
             )
             frm.events.add_retry_pe_button(frm);
+            frm.events.add_update_transaction_details_button(frm);
 	},
 
       add_retry_pe_button(frm) {
@@ -35,6 +36,28 @@ frappe.ui.form.on("Merchant Payment", {
                   });
                   $('[data-label="Retry%20PE"]')
                   .attr("title", "Retry Payment Entry")
+                  .attr("data-toggle", "tooltip")
+                  .tooltip();
+            }
+      },
+      
+
+      add_update_transaction_details_button(frm) {
+            if (frm.doc.source && frm.associated_payment_request) {
+                  frm.add_custom_button(__("Update Transaction Details"), function() { 
+                        frm.call({
+                              method: "update_transaction_details",
+                              freeze: true,
+                              freeze_message: __("Updating Transaction"),
+                              doc: frm.doc
+                        }).then((response) => {
+                              if (response.message)  {
+                                    frm.reload_doc();
+                              }
+                        });
+                  });
+                  $('[data-label="Update%20Transaction%20Details"]')
+                  .attr("title", "Update Transaction from Stripe")
                   .attr("data-toggle", "tooltip")
                   .tooltip();
             }

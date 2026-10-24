@@ -45,7 +45,7 @@ class MerchantPayment(Document):
 
 		balance_transaction = frappe.db.get_value("Stripe Transaction", self.source, "balance_transaction")
 		metadata = json.loads(frappe.db.get_value("Stripe Transaction", self.source, "transaction_metadata"))
-		payment_request = frappe.db.exists("Payment Request", {'reference_name' :metadata.get('docname')})
+		payment_request = frappe.db.exists("Payment Request", {'reference_name': metadata.get('docname')})
 		api_key = get_api_key_secret(payment_gateway=frappe.db.get_value("Payment Request", payment_request, "payment_gateway"))
 
 		if not balance_transaction:
