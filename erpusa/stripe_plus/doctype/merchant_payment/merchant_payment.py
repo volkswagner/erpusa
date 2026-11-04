@@ -84,6 +84,7 @@ class MerchantPayment(Document):
 @frappe.whitelist()
 def retry_payment_entry_now(merchant_payment=None):
 	from erpusa.stripe_plus.api.webhook_receiver import create_payment_entry
+
 	if not merchant_payment:
 		data = json.loads(frappe.form_dict.get('args', {}))
 		if not data:
@@ -91,23 +92,35 @@ def retry_payment_entry_now(merchant_payment=None):
 		merchant_payment = data.get('merchant_payment')
 
 	merchant_payment = frappe.get_doc("Merchant Payment", merchant_payment)
-
-	if not merchant_payment.associated_subscription:
-		payment_entry = create_payment_entry(merchant_payment, True)
-
-	else:
-		from erpusa.stripe_plus.api.webhook_receiver_subscription import get_invoice_details, create_payment_entry_from_stripe_invoice
-
-		invoice = frappe.get_value("Stripe Transaction", merchant_payment.source, "invoice")
-		api_key = get_api_key_secret(payment_gateway=frappe.db.get_value("Subscription", merchant_payment.associated_subscription, "payment_gateway"))
-		invoice_details = get_invoice_details(invoice, api_key)
-
-		payment_entry = create_payment_entry_from_stripe_invoice(invoice_details, merchant_payment.associated_subscription, reference_date=None, return_payment_id=True)
+	payment_intent = frappe.get_value("Stripe Transaction", merchant_payment.source, "payment_intent")
+	payment_entry = frappe.db.exists("Payment Entry", {'reference_no': payment_intent, 'docstatus': ["!=", 2]})
 
 	if payment_entry:
+		merchant_payment.associated_payment_entry = payment_entry
+		merchant_payment.save()
+		
 		frappe.msgprint(
-			title=_("Payment Entry Creation Successful"),
-			msg=_("Payment Entry created and linked: {payment_entry}").format(payment_entry=f'<a href="${frappe.utils.get_url_to_form("Payment Entry", payment_entry)}">{payment_entry}</a>'),
+			_("A Payment Entry already exists for this transaction: {payment_entry} and was automatically linked ")
+			.format(payment_entry=f'<a href="{frappe.utils.get_url_to_form("Payment Entry", payment_entry)}">{payment_entry}</a>')
 		)
+
+	else:
+		if not merchant_payment.associated_subscription:
+			payment_entry = create_payment_entry(merchant_payment, True)
+
+		else:
+			from erpusa.stripe_plus.api.webhook_receiver_subscription import get_invoice_details, create_payment_entry_from_stripe_invoice
+
+			invoice = frappe.get_value("Stripe Transaction", merchant_payment.source, "invoice")
+			api_key = get_api_key_secret(payment_gateway=frappe.db.get_value("Subscription", merchant_payment.associated_subscription, "payment_gateway"))
+			invoice_details = get_invoice_details(invoice, api_key)
+
+			payment_entry = create_payment_entry_from_stripe_invoice(invoice_details, merchant_payment.associated_subscription, reference_date=None, return_invoice_id=False, return_payment_id=True, sales_invoice=merchant_payment.associated_sales_invoice)
+
+		if payment_entry:
+			frappe.msgprint(
+				title=_("Payment Entry Creation Successful"),
+				msg=_("Payment Entry created and linked: {payment_entry}").format(payment_entry=f'<a href="${frappe.utils.get_url_to_form("Payment Entry", payment_entry)}">{payment_entry}</a>'),
+			)
 
 	return 200

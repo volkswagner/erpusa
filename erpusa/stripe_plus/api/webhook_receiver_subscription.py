@@ -21,15 +21,20 @@ def process_subscription_object(data):
     # get metadata to look for associated ERPNext subscription
     subscription_name = data.get("metadata", {}).get("erp_subscription_name")
 
+    frappe.log_error(str(subscription_name))
+
     # check if subscription exists and set the stripe id and status
     if not subscription_name:
         return
     
     # check if subscription already has stripe_subscription_id (stripe subscription is new)
-    if not frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_id"):
-        susbcription_id = data.get("id")
-        frappe.db.set_value("Subscription", subscription_name, "stripe_subscription_id", susbcription_id)
 
+    frappe.log_error(str(frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_id")))
+    susbcription_id = data.get("id")
+    if not frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_id"):
+        
+        frappe.log_error(str(frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_status")))
+        frappe.log_error(str(frappe.db.get_value("Subscription", subscription_name, "end_date")))
         # if stripe is already linked with ERPNext, update the cancellation date if appplicable
         if not frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_status") and frappe.db.get_value("Subscription", subscription_name, "end_date"):
             import stripe
@@ -41,7 +46,8 @@ def process_subscription_object(data):
                     .timestamp()
                 )
             )
-
+        
+        frappe.log_error(str(data.get("status")))
         # if the stripe subscription is about to be active, send a welcome message and create a user before updating the subscription's stripe_subscription_status field
         if not frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_status") and data.get("status") == "active":
             representative = frappe.db.get_value("Subscription", subscription_name, "user_account_representative")
@@ -50,6 +56,7 @@ def process_subscription_object(data):
                 log_title=f"Failed to send a welcome email for {subscription_name}.",
                 as_dict=False
             )
+            user_exists = frappe.db.exists("User", email_address)
             
             if not email_address:
                 notify_error_to_user_new_subscription(subscription_name, susbcription_id, "email_address_missing")
@@ -75,28 +82,30 @@ def process_subscription_object(data):
 
             if not user_to_authorize:
                 notify_error_to_user_new_subscription(subscription_name, susbcription_id, "authorized_user_unset")
-            else:
-                user_exists = frappe.db.exists("User", email_address)
-                if not user_exists:
-                    frappe.set_user(user_to_authorize)
-                    user = frappe.new_doc("User")
-                    user.email = email_address
-                    user.first_name = frappe.db.get_value("Contact", representative, "first_name")
-                    user.last_name = frappe.db.get_value("Contact", representative, "last_name")
-                    user.save()
-                    
-                    user.append("roles", {
-                        "role": "Customer"
+
+            elif frappe.db.get_single_value("Stripe Plus Settings", "give_customers_portal_access") and not user_exists:
+                frappe.set_user(user_to_authorize)
+                user = frappe.new_doc("User")
+                user.email = email_address
+                user.first_name = frappe.db.get_value("Contact", representative, "first_name")
+                user.last_name = frappe.db.get_value("Contact", representative, "last_name")
+                user.save()
+
+                user.reload()
+                user.append("roles", {
+                    "role": "Customer"
+                })
+                user.save()
+                
+                customer = frappe.get_doc("Customer", frappe.db.get_value("Subscription", subscription_name, "party"))
+                if not frappe.db.exists("Portal User", {"parent": customer.name, "user": user.name}):
+                    customer.append("portal_users", {
+                        "user": user.name
                     })
-                    user.save()
-                    
-                    customer = frappe.get_doc("Customer", frappe.db.get_value("Subscription", subscription_name, "party"))
-                    if not frappe.db.exists("Portal User", {"parent": customer.name, "user": user.name}):
-                        customer.append("portal_userss", {
-                            "user": user.name
-                        })
-                    customer.save()
-        
+                customer.save()
+    
+    
+    frappe.db.set_value("Subscription", subscription_name, "stripe_subscription_id", susbcription_id)
     frappe.db.set_value("Subscription", subscription_name, "stripe_subscription_status", SUBSCRIPTION_STATUS_VERBOSE[data.get("status")])
 
 def notify_error_to_user_new_subscription(subscription_name, subscription_id, error_type):
@@ -145,9 +154,8 @@ def process_invoice_object(data, type):
     
     create_payment_entry_from_stripe_invoice(data, subscription)
 
-def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_date=None, return_payment_id=False, return_invoice_id=False):
+def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_date=None, return_invoice_id=False, return_payment_id=False, sales_invoice=None):
     from erpusa.stripe_plus.api.webhook_receiver import create_update_stripe_transaction, get_charge_details, notify_error_to_user_merchant_payment
-
     api_key = get_api_key_secret(
         payment_gateway=frappe.db.get_value(
             "Subscription",
@@ -192,7 +200,7 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
 
     payment_intent = frappe.db.get_value("Stripe Transaction", mp_doc.source, "payment_intent")
 
-    if not (invoice.get('status') == "paid" and not frappe.db.exists("Payment Entry", { "reference_no":  payment_intent})):
+    if not (invoice.get('status') == "paid" and not frappe.db.exists("Payment Entry", { "reference_no":  payment_intent, 'docstatus': ["!=", 2]})):
         return
     
     user_to_authorize = frappe.db.get_single_value("Stripe Plus Settings", "user_to_authorize")
@@ -200,48 +208,50 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
         return
     
     frappe.set_user(user_to_authorize)
+    is_advance_payment = False
+    pe_doc = None
+    if not sales_invoice:
+        # fetch the oldest unpaid sales invoice
+        sales_invoices = frappe.db.get_all(
+            "Sales Invoice",
+            filters={"status": ["not in", ["Draft", "Paid", "Cancelled", "Return", "Partly Paid"]], "subscription": subscription},
+            pluck="name",
+            order_by="to_date asc",
+            limit=1
+        )
 
-    # fetch the oldest unpaid sales invoice
-    sales_invoices = frappe.db.get_all(
-        "Sales Invoice",
-        filters={"status": ["not in", ["Draft", "Paid", "Cancelled", "Return", "Partly Paid"]], "subscription": subscription},
-        pluck="name",
-        order_by="to_date asc",
-        limit=1
-    )
-
-    cost_center = frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_cost_center")
-    
-    if sales_invoices:
-        # set the customer and associated subscription
-        mp_doc.associated_sales_invoice = sales_invoices[0]
-        mp_error_message = _("The Sales Invoice association failed.")
-        
-        ##  Create a Payment Entry for the oldest sales invoice ##
-        if not frappe.db.exists("Payment Entry Reference", { "reference_name":  sales_invoices[0]}):
-            # get the Payment Request doc and fetch the cost_center from settings
-            pe_doc = get_payment_entry("Sales Invoice", sales_invoices[0], reference_date=reference_date)
-            # set the actual amount paid by the user
-            for index, reference in enumerate(pe_doc.references):
-                if reference.reference_name == sales_invoices[0]:
-                    pe_doc.references[index].allocated_amount = mp_doc.gross_amount
-        
-            mp_error_message = _("The Payment Entry creation failed.")
-
-    else:
-        pe_doc = frappe.new_doc("Payment Entry")
-        pe_doc.party_type = "Customer"
-        pe_doc.party = mp_doc.customer
-        pe_doc.received_amount = mp_doc.net_amount
-        pe_doc.mode_of_payment = pe_doc.mode_of_payment or frappe.get_value("Payment Request", mp_doc.associated_payment_request, "mode_of_payment")
-        # set the bank account
-        if not pe_doc.bank_account and get_bank_account_for_payment_entry(pe_doc.payment_type, pe_doc.paid_from, pe_doc.paid_to, as_dict=False):
-            pe_doc.bank_account = get_bank_account_for_payment_entry(pe_doc.payment_type, pe_doc.paid_from, pe_doc.paid_to, as_dict=False)
+        if sales_invoices:
+            sales_invoice = sales_invoices[0]
+            # set the customer and associated subscription
+            mp_doc.associated_sales_invoice = sales_invoice
+            mp_error_message = _("The Sales Invoice association failed.")
             
-        if reference_date:
-            pe_doc.reference_date = reference_date
+            ##  Create a Payment Entry for the oldest sales invoice ##
+            if not frappe.db.exists("Payment Entry Reference", { "reference_name":  sales_invoice}):
+                # get the Payment Request doc and fetch the cost_center from settings
+                pe_doc = get_payment_entry("Sales Invoice", sales_invoice, reference_date=reference_date)
+                # set the actual amount paid by the user
+                for index, reference in enumerate(pe_doc.references):
+                    if reference.reference_name == sales_invoice:
+                        pe_doc.references[index].allocated_amount = mp_doc.gross_amount
+            
+                mp_error_message = _("The Payment Entry creation failed.")
+        
+        else:
+            is_advance_payment = True
+            pe_doc = frappe.new_doc("Payment Entry")
+            pe_doc.party_type = "Customer"
+            pe_doc.party = mp_doc.customer
+            pe_doc.received_amount = mp_doc.net_amount
+            pe_doc.mode_of_payment = pe_doc.mode_of_payment or frappe.get_value("Payment Request", mp_doc.associated_payment_request, "mode_of_payment")
+            # set the bank account
+            if not pe_doc.bank_account and get_bank_account_for_payment_entry(pe_doc.payment_type, pe_doc.paid_from, pe_doc.paid_to, as_dict=False):
+                pe_doc.bank_account = get_bank_account_for_payment_entry(pe_doc.payment_type, pe_doc.paid_from, pe_doc.paid_to, as_dict=False)
+                
+            if reference_date:
+                pe_doc.reference_date = reference_date
 
-        mp_error_message = _("The Advance Payment Entry creation failed.")
+            mp_error_message = _("The Advance Payment Entry creation failed.")
 
     if not pe_doc:
         return
@@ -261,7 +271,7 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
     # apply Merchant Payment as deduction
     pe_doc.append("deductions", {
         "account": frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_account"),
-        "cost_center": cost_center,
+        "cost_center": frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_cost_center"),
         "amount": mp_doc.merchant_fee,
         "description": mp_doc.name,
     })
@@ -311,14 +321,14 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
         )
         frappe.log_error(frappe.get_traceback(), _("Error Saving Merchant Payment Document"))
 
-    if not sales_invoices:
+    if is_advance_payment:
         notify_user_advance_payment(mp_doc, pe_doc.reference_no)
 
     if return_payment_id:
         return pe_doc.name
         
     if return_invoice_id:
-        if sales_invoices:
+        if not is_advance_payment:
             return  _("Stripe Transaction ") +\
                 f'<a href="{get_url_to_form("Stripe Transaction", charge.id)}">{charge.id}</a>' +\
                 _(" posted as ") +\

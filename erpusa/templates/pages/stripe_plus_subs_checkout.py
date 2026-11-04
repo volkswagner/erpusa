@@ -69,6 +69,7 @@ def create_checkout_session(data):
             'price': frappe.db.get_value("Subscription Plan", subscription_plan.plan, "stripe_price_id"),
             'quantity': subscription_plan.qty
         })
+        
     try:
         session = stripe.checkout.Session.create(
             ui_mode = "embedded",

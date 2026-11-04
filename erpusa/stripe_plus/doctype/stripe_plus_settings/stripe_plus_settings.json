@@ -7,10 +7,10 @@
  "field_order": [
   "general_tab",
   "enable_stripe_plus",
-  "hide_warning",
   "notes",
   "checkoutpayment_section",
   "add_new_checkout_customers",
+  "give_customers_portal_access",
   "show_error_message",
   "payment_page_company_name",
   "payment_page_company_logo",
@@ -342,24 +342,17 @@
   },
   {
    "default": "0",
-   "description": "When enabled, Sales Invoices generated from Subscriptions will automatically have their <i>Allocate Advances Automatically</i> field checked.\n<br>\nSuitable for situations where the payment gets processed before the invoice is created.",
-   "fieldname": "automatically_apply_advance_payments",
+   "description": "When enabled, customers that have a Stripe Plus Subscription will automatically gain access to the portal where they can manage their Subscriptions.",
+   "fieldname": "give_customers_portal_access",
    "fieldtype": "Check",
-   "label": "Automatically Apply Advance Payments"
-  },
-  {
-   "description": "<small>The credit account for each Journal Entry item is determined by the payment account in the referenced Payment Request or Subscription. If a credit account can't be determined, the value in this field will be applied.</small>",
-   "fieldname": "credit_account",
-   "fieldtype": "Link",
-   "label": "Default Credit Account",
-   "options": "Account"
+   "label": "For subscriptions, automatically give customer portal access"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2025-11-29 08:41:48.611392",
+ "modified": "2026-10-27 11:35:43.832286",
  "modified_by": "Administrator",
  "module": "Stripe Plus",
  "name": "Stripe Plus Settings",

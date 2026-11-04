@@ -732,14 +732,6 @@ def create_payment_entry(merchant_payment, display_errors=False):
     payment_entry = frappe.db.exists("Payment Entry", {'reference_no': payment_intent, 'docstatus': ["!=", 2]})
 
     if payment_entry:
-        if display_errors:
-            merchant_payment.associated_payment_entry = payment_entry
-            merchant_payment.save()
-            
-            frappe.msgprint(
-                _("A Payment Entry already exists for this transaction: {payment_entry} and was automatically linked ")
-                .format(payment_entry=f'<a href="{get_url_to_form("Payment Entry", payment_entry)}">{payment_entry}</a>')
-            )
         return
     
     user_to_authorize = frappe.db.get_single_value("Stripe Plus Settings", "user_to_authorize")
