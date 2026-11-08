@@ -27,6 +27,17 @@ class SubscriptionOverride(Subscription):
             if original_submit_invoice:
                 invoice.submit()
 
+            advance_payments = frappe.db.get_all("Sales Invoice Advance", {'parent': invoice.name}, pluck="reference_name")
+
+            if advance_payments:
+                payment_entry = advance_payments[0]
+                merchant_payment = frappe.db.exists("Merchant Payment", {'associated_payment_entry': payment_entry})
+
+                if merchant_payment:
+                    merchant_payment_doc = frappe.get_doc("Merchant Payment", merchant_payment)
+                    merchant_payment_doc.associated_sales_invoice = invoice.name
+                    merchant_payment_doc.save()
+
             return invoice
         else:
             super().create_invoice()
