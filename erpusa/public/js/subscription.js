@@ -144,6 +144,8 @@ frappe.ui.form.on("Subscription", {
     },
 
     add_custom_buttons: function (frm) {
+        if (frm.is_new() || !frm.doc.stripe_subscription_id) return;
+
         frm.add_custom_button(
             __("Redisplay Payment Method"),
             function() {
