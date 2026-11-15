@@ -68,6 +68,12 @@ frappe.ui.form.on("Subscription", {
         frm.events.set_subscription_fields(frm);
         frm.events.toggle_stripe_plus_fields_reqd(frm);
     },
+    
+    autocharge_method: function(frm) {
+        frm.events.set_user_account_representative(frm);
+        frm.events.set_subscription_fields(frm);
+        frm.events.toggle_stripe_plus_fields_reqd(frm);
+    },
 
     party_type: function (frm) {
         if (frm.doc.party_type !== "Customer") {
@@ -117,9 +123,13 @@ frappe.ui.form.on("Subscription", {
 
     set_subscription_fields: function (frm) {
         frm.events.toggle_autocharge_with_stripe_fields(frm);
-        frm.set_value("generate_new_invoices_past_due_date", 1);
-        frm.set_value("submit_invoice", 1);
-        frm.set_value("generate_invoice_at", "Beginning of the current subscription period");
+
+        if (frm.doc.autocharge_method != "Setup Intent") {
+            frm.set_value("generate_new_invoices_past_due_date", 1);
+            frm.set_value("submit_invoice", 1);
+            frm.set_value("generate_invoice_at", "Beginning of the current subscription period");
+        }
+        
     },
 
     override_actions_buttons: function (frm) {
@@ -220,45 +230,48 @@ frappe.ui.form.on("Subscription", {
     },
 
     set_intro: function (frm) {
-        if (frm.doc.email_queue) {
-            if (frm.doc.stripe_subscription_id) {
-                displayIntro(frm, frm.doc.stripe_subscription_status)
-            }
-            else {
-                frappe.call({
-                    method: "erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings.email_queue_exists",
-                    args: {
-                        email_queue: frm.doc.email_queue
-                    },
-                    callback: function (r) {
-                        let additional_info = __("Customer has been notified to set up a payment method.");
-                        let status = __("Email Sent");
-                        if (r.messsage) {
-                            if (r.message.status != "Sent") additional_info = __("An email was scheduled to be sent to the customer.");
-                            status =  __("Email ") + r.message.status;
-                        }
+        if (!frm.doc.email_queue) return;
 
-                        if (frm.doc.status == "Cancelled") {
-                            additional_info = __("Subscription was cancelled before customer could pay.");
-                            status = "Canceled";
-                        }
-
-                        displayIntro(frm, status, additional_info);
+        if (frm.doc.stripe_subscription_id) {
+            frm.doc.autocharge_method != "Setup Intent"? displayIntro(frm, frm.doc.stripe_subscription_status) : displayIntro(frm, "Active", "Subscription is using Setup Intent.");
+        }
+        else {
+            frappe.call({
+                method: "erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings.email_queue_exists",
+                args: {
+                    email_queue: frm.doc.email_queue
+                },
+                callback: function (r) {
+                    let additional_info = __("Customer has been notified to set up a payment method.");
+                    let status = __("Email Sent");
+                    if (r.messsage) {
+                        if (r.message.status != "Sent") additional_info = __("An email was scheduled to be sent to the customer.");
+                        status =  __("Email ") + r.message.status;
                     }
-                });
-            }
+
+                    if (frm.doc.status == "Cancelled") {
+                        additional_info = __("Subscription was cancelled before customer could pay.");
+                        status = "Canceled";
+                    }
+
+                    displayIntro(frm, status, additional_info);
+                }
+            });
         }
     },
 
     toggle_autocharge_with_stripe_fields: function (frm) {
+        const is_subscription_method = frm.doc.autocharge_with_stripe && frm.doc.autocharge_method != "Setup Intent"
         autocharge_with_stripe_fields.forEach(function(field) {
-            frm.set_df_property(field.name, "read_only", frm.doc.autocharge_with_stripe);
+            frm.set_df_property(field.name, "read_only", is_subscription_method);
             frm.set_df_property(
                 field.name,
                 "description",
-                frm.doc.autocharge_with_stripe? renderFieldDescription(field.value) : null
+                is_subscription_method? renderFieldDescription(field.value) : null
             );
         });
+
+        frm.set_df_property("stripe_subscription_id", "label", is_subscription_method? "Stripe Subscription ID" : "Stripe Setup Intent ID");
     },
 
     toggle_stripe_plus_fields_reqd: function (frm) {

@@ -3,7 +3,7 @@ from frappe import _
 import stripe
 from frappe.utils import now_datetime
 
-from payments.payment_gateways.doctype.stripe_settings.stripe_settings import get_gateway_controller, 
+from payments.payment_gateways.doctype.stripe_settings.stripe_settings import get_gateway_controller
 from erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings import get_api_key_secret,  get_representative_email_address
 
 no_cache = 1
@@ -62,21 +62,37 @@ def update_subscription_payment_method(session_id, subscription_name, stripe_sub
         return error_description
     
     if setup_intent.status == "succeeded":
-        try:
-            subscription = stripe.Subscription.modify(
-                stripe_subscription_id,
-                default_payment_method=setup_intent.payment_method
-            )
+        if frappe.db.get_value("Subscription", subscription_name, "autocharge_method") != "Setup Intent":
+            try:
+                subscription = stripe.Subscription.modify(
+                    stripe_subscription_id,
+                    default_payment_method=setup_intent.payment_method
+                )
+                
+            except Exception as error:
+                frappe.log_error(frappe.get_traceback(), f"Error Updating Payment Method for Subscription {subscription_name}")
+                error_description = remove_until_char(str(error), ":")
+                update_subscription_history(subscription_name, setup_intent.id, f"Failed: {error_description}")
+                return error_description
+                
+            if subscription and subscription.default_payment_method == setup_intent.payment_method:
+                update_subscription_history(subscription_name, setup_intent.id, "Successful")
+        else:
+            try:
+                subscription_setup_intent = stripe.SetupIntent.modify(
+                    stripe_subscription_id,
+                    payment_method=setup_intent.payment_method
+                )
+                
+            except Exception as error:
+                frappe.log_error(frappe.get_traceback(), f"Error Updating Payment Method for Subscription {subscription_name}")
+                error_description = remove_until_char(str(error), ":")
+                update_subscription_history(subscription_name, setup_intent.id, f"Failed: {error_description}")
+                return error_description
+                
+            if subscription_setup_intent and subscription_setup_intent.payment_method == setup_intent.payment_method:
+                update_subscription_history(subscription_name, setup_intent.id, "Successful")
             
-        except Exception as error:
-            frappe.log_error(frappe.get_traceback(), f"Error Updating Payment Method for Subscription {subscription_name}")
-            error_description = remove_until_char(str(error), ":")
-            update_subscription_history(subscription_name, setup_intent.id, f"Failed: {error_description}")
-            return error_description
-            
-        if subscription and subscription.default_payment_method == setup_intent.payment_method:
-            update_subscription_history(subscription_name, setup_intent.id, "Successful")
-        
         return "succeeded"
     else:
         return setup_intent.status
