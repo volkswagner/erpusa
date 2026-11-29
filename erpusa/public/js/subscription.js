@@ -14,7 +14,8 @@ const stripe_subscription_status_color = {
     'Past Due': 'red',
     'Canceled': 'orange',
     'Unpaid': 'red',
-    'Paused': 'yellow'
+    'Paused': 'yellow',
+    'Not Found': 'gray'
 }
 
 const autocharge_with_stripe_fields = [
@@ -154,6 +155,8 @@ frappe.ui.form.on("Subscription", {
     },
 
     add_custom_buttons: function (frm) {
+        if (frm.is_new() || !frm.doc.stripe_subscription_id) return;
+
         frm.add_custom_button(
             __("Redisplay Payment Method"),
             function() {
@@ -233,7 +236,12 @@ frappe.ui.form.on("Subscription", {
         if (!frm.doc.email_queue) return;
 
         if (frm.doc.stripe_subscription_id) {
-            frm.doc.autocharge_method != "Setup Intent"? displayIntro(frm, frm.doc.stripe_subscription_status) : displayIntro(frm, "Active", "Subscription is using Setup Intent.");
+            if (frm.doc.autocharge_method != "Setup Intent") {
+                displayIntro(frm, frm.doc.stripe_subscription_status)
+            }
+            else if (frm.doc.status != "Cancelled"){
+                displayIntro(frm, "Active", __("Subscription is using Setup Intent."));
+            }
         }
         else {
             frappe.call({
@@ -506,7 +514,7 @@ frappe.ui.form.on("Subscription", {
     },
 
     insert_look_for_unallocated_stripe_transactions_button: function (frm) {
-        if (frm.doc.stripe_subscription_id) {
+        if (frm.doc.stripe_subscription_id && frm.doc.autocharge_method != "Setup Intent") {
             ["autocharge_with_stripe", "payment_gateway_account", "payment_method_configuration", "plans"].forEach(function(field) {
                 frm.set_df_property(field, "read_only", true);
             })

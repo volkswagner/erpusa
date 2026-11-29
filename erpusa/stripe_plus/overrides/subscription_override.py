@@ -42,7 +42,7 @@ class SubscriptionOverride(Subscription):
                     merchant_payment_doc.save()
 
             # create a payment directly to the invoice if Setup Intent method
-            if invoice and self.autocharge_method == "Setup Intent":
+            if invoice and self.autocharge_method == "Setup Intent" and self.stripe_subscription_id:
                 import stripe
                 stripe.api_key = get_api_key_secret(payment_gateway=self.payment_gateway)
                 setup_intent = stripe.SetupIntent.retrieve(self.stripe_subscription_id)

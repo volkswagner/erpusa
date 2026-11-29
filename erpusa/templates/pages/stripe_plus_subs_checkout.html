@@ -46,8 +46,8 @@
                   <tr>
                     <td>{{ plan.plan }}</td>
                     <td>{{ plan.qty }}</td>
-                    <td>{{ plan.cost }}</td>
-                    <td>{{ plan.qty * plan.cost }}</td>
+                    <td>{{ frappe.utils.fmt_money(plan.cost) }}</td>
+                    <td>{{ frappe.utils.fmt_money(plan.qty * plan.cost) }}</td>
                     <td></td>
                   </tr>
                 {% endfor %}
