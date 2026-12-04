@@ -65,21 +65,18 @@ frappe.ui.form.on("Subscription", {
     },
 
     autocharge_with_stripe: function(frm) {
-        frm.events.set_user_account_representative(frm);
         frm.events.set_subscription_fields(frm);
+        frm.events.set_user_account_representative(frm);
         frm.events.toggle_stripe_plus_fields_reqd(frm);
     },
     
     autocharge_method: function(frm) {
-        frm.events.set_user_account_representative(frm);
         frm.events.set_subscription_fields(frm);
         frm.events.toggle_stripe_plus_fields_reqd(frm);
     },
 
     party_type: function (frm) {
-        if (frm.doc.party_type !== "Customer") {
-            frm.set_value("autocharge_with_stripe", 0);
-        }
+        if (frm.doc.party_type !== "Customer") frm.set_value("autocharge_with_stripe", 0);
     },
 
     party: function (frm) {
@@ -91,19 +88,20 @@ frappe.ui.form.on("Subscription", {
     },
 
     set_user_account_representative: function (frm) {
-        if (frm.doc.autocharge_with_stripe && frm.doc.party) {
-            frappe.call({
-                method: "erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings.get_user_account_representative",
-                args: {
-                    customer: frm.doc.party
-                },
-                callback: function (r) {
-                    if (r.message) {
-                        frm.set_value("user_account_representative", r.message)
-                    }
+        if (!frm.doc.autocharge_with_stripe && !frm.doc.party) return;
+
+        frappe.call({
+            method: "erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings.get_user_account_representative",
+            args: {
+                customer: frm.doc.party
+            },
+            callback: function (r) {
+                if (r.message) {
+                    frm.set_value("user_account_representative", r.message)
                 }
-            });
-        }
+            }
+        });
+        
     },
 
     set_account_and_payment_gateway_account: function (frm) {
@@ -125,7 +123,7 @@ frappe.ui.form.on("Subscription", {
     set_subscription_fields: function (frm) {
         frm.events.toggle_autocharge_with_stripe_fields(frm);
 
-        if (frm.doc.autocharge_method != "Setup Intent") {
+        if (frm.doc.autocharge_with_stripe && frm.doc.autocharge_method != "Setup Intent") {
             frm.set_value("generate_new_invoices_past_due_date", 1);
             frm.set_value("submit_invoice", 1);
             frm.set_value("generate_invoice_at", "Beginning of the current subscription period");
@@ -134,23 +132,23 @@ frappe.ui.form.on("Subscription", {
     },
 
     override_actions_buttons: function (frm) {
-        if (!frm.is_new() && frm.doc.email_queue) {
-            if (frm.doc.status !== "Cancelled") {
-                frm.remove_custom_button(__("Cancel Subscription"), __("Actions"));
-                frm.add_custom_button(
-                    __("Cancel Subscription"),
-                    () => frm.events.cancel_subscription(frm),
-                    __("Actions")
-                );
-            }
-            else {
-                frm.remove_custom_button(__("Restart Subscription"), __("Actions"));
-                frm.add_custom_button(
-                    __("Restart Subscription"),
-                    () => frm.events.restart_subscription(frm),
-                    __("Actions")
-                );
-            }
+        if (frm.is_new() && !frm.doc.email_queue) return;
+
+        if (frm.doc.status !== "Cancelled") {
+            frm.remove_custom_button(__("Cancel Subscription"), __("Actions"));
+            frm.add_custom_button(
+                stripe_logo + " " + __("Cancel Subscription"),
+                () => frm.events.cancel_subscription(frm),
+                __("Actions")
+            );
+        }
+        else {
+            frm.remove_custom_button(__("Restart Subscription"), __("Actions"));
+            frm.add_custom_button(
+                stripe_logo + " " + __("Restart Subscription"),
+                () => frm.events.restart_subscription(frm),
+                __("Actions")
+            );
         }
     },
 
@@ -230,6 +228,29 @@ frappe.ui.form.on("Subscription", {
             },
             tools_button
         )
+
+        if (frm.autocharge_method != "Setup Intent") {
+            frm.add_custom_button(
+                __("Migrate to Setup Intent"),
+                function() {
+                    frappe.call({
+                        method: "erpusa.stripe_plus.api.webhook_receiver_subscription.migrate_to_setup_intent",
+                        freeze: true,
+                        freeze_message: __("Migrating to Setup Intent"),
+                        args: {
+                            subscription: frm.doc.name,
+                            customer: frm.doc.party,
+                            payment_gateway: frm.doc.payment_gateway,
+                            stripe_subscription_id: frm.doc.stripe_subscription_id
+                        },
+                        callback: function (r) {
+                            frm.reload_doc();
+                        }
+                    });
+                },
+                tools_button
+            );
+        }
     },
 
     set_intro: function (frm) {
@@ -269,7 +290,8 @@ frappe.ui.form.on("Subscription", {
     },
 
     toggle_autocharge_with_stripe_fields: function (frm) {
-        const is_subscription_method = frm.doc.autocharge_with_stripe && frm.doc.autocharge_method != "Setup Intent"
+        const is_subscription_method = frm.doc.autocharge_with_stripe && frm.doc.autocharge_method != "Setup Intent";
+
         autocharge_with_stripe_fields.forEach(function(field) {
             frm.set_df_property(field.name, "read_only", is_subscription_method);
             frm.set_df_property(
@@ -278,8 +300,6 @@ frappe.ui.form.on("Subscription", {
                 is_subscription_method? renderFieldDescription(field.value) : null
             );
         });
-
-        frm.set_df_property("stripe_subscription_id", "label", is_subscription_method? "Stripe Subscription ID" : "Stripe Setup Intent ID");
     },
 
     toggle_stripe_plus_fields_reqd: function (frm) {
@@ -338,6 +358,7 @@ frappe.ui.form.on("Subscription", {
                     new_start_date: values.new_start_date,
                     new_end_date: values.new_end_date,
                     autocharge_with_stripe: values.autocharge_with_stripe,
+                    autocharge_method: values.autocharge_method,
                     mode_of_payment: values.mode_of_payment,
                     payment_method_configuration: values.payment_method_configuration,
                     company: frm.doc.company
@@ -385,6 +406,14 @@ frappe.ui.form.on("Subscription", {
                     description: "<small>" + __("Current Value: ") + (frm.doc.autocharge_with_stripe? __("Checked") : __("Unchecked")) + "</small>"
                 },
                 {
+                    fieldname: "autocharge_method",
+                    fieldtype: "Select",
+                    options: ["Setup Intent", "Subscription"],
+                    label: "Autocharge Method",
+                    default: frm.doc.autocharge_method,
+                    description: "<small>" + __("Current Value: ") + frm.doc.autocharge_method + "</small>"
+                },
+                {
                     fieldname: "mode_of_payment",
                     fieldtype: "Link",
                     label: "Mode of Payment",
@@ -422,43 +451,43 @@ frappe.ui.form.on("Subscription", {
 	},
 
     insert_advance_payments_link: function (frm) {
-        if (frm.doc.party_type && frm.doc.party) {
-            frappe.call({
-                method: "erpusa.stripe_plus.api.webhook_receiver_subscription.find_advance_payments",
-                args: {
-                    customer: frm.doc.party
-                },
-                callback: function (r) {
-                    if (r.message) {
-                        let advance_payment_list = r.message
-                        let payment_entry_node = $('.document-link[data-doctype="Payment Entry"]');
+        if ((!frm.doc.party_type && !frm.doc.party) || !frm.doc.stripe_subscription_id) return;
 
-                        // Advance Payment Link is already inserted update the count instead
-                        if (payment_entry_node.length == 0) {
-                            let link = window.location.origin + "/app/payment-entry?status=Submitted&reference_no=%5B%22like%22%2C%22pi%25%22%5D&reference_name=%5B%22is%22%2C%22not+set%22%5D&party=" + encodeURI(frm.doc.party);
-                            $('[data-page-route="Subscription"] .document-link[data-doctype="Sales Invoice"]').after(
-                                $(`
-                                    <div class="document-link" data-doctype="Payment Entry">
-                                        <div class="document-link-badge" data-doctype="Payment Entry"> 
-                                            <span class="count ${advance_payment_list.length == 0? "hidden" : ""}">${advance_payment_list.length}</span>
-                                            <a class="badge-link" href="${link}" target="_blank">Advance Payment</a>
-                                        </div> 
-                                        <span class="open-notification hidden" title="Advance Payment"></span>
-                                    </div>
-                                `)
-                            );
-                        }
-                        else {
-                            payment_entry_node.find('.count').html(r.message.length);
-                        }
-                        // force the Advance Paymetn count to always show
-                        if (advance_payment_list.length > 0)  payment_entry_node.find('.count').removeClass('hidden');
-                       
+        frappe.call({
+            method: "erpusa.stripe_plus.api.webhook_receiver_subscription.find_advance_payments",
+            args: {
+                subscription: frm.doc.name,
+                customer: frm.doc.party
+            },
+            callback: function (r) {
+                if (r.message) {
+                    let advance_payment_list = r.message
+                    let payment_entry_node = $('.document-link[data-doctype="Payment Entry"]');
+
+                    // Advance Payment Link is already inserted update the count instead
+                    if (payment_entry_node.length == 0) {
+                        let link = window.location.origin + "/app/payment-entry?status=Submitted&reference_no=%5B%22like%22%2C%22pi%25%22%5D&reference_name=%5B%22is%22%2C%22not+set%22%5D&party=" + encodeURI(frm.doc.party);
+                        $('[data-page-route="Subscription"] .document-link[data-doctype="Sales Invoice"]').after(
+                            $(`
+                                <div class="document-link" data-doctype="Payment Entry">
+                                    <div class="document-link-badge" data-doctype="Payment Entry"> 
+                                        <span class="count ${advance_payment_list.length == 0? "hidden" : ""}">${advance_payment_list.length}</span>
+                                        <a class="badge-link" href="${link}" target="_blank">Advance Payment</a>
+                                    </div> 
+                                    <span class="open-notification hidden" title="Advance Payment"></span>
+                                </div>
+                            `)
+                        );
                     }
+                    else {
+                        payment_entry_node.find('.count').html(r.message.length);
+                    }
+                    // force the Advance Paymetn count to always show
+                    if (advance_payment_list.length > 0)  payment_entry_node.find('.count').removeClass('hidden');
+                    
                 }
-            });
-
-        } 
+            }
+        });
     },
 
     toggle_customer_conversion_notice_and_button: function (frm) {
@@ -514,372 +543,371 @@ frappe.ui.form.on("Subscription", {
     },
 
     insert_look_for_unallocated_stripe_transactions_button: function (frm) {
-        if (frm.doc.stripe_subscription_id && frm.doc.autocharge_method != "Setup Intent") {
-            ["autocharge_with_stripe", "payment_gateway_account", "payment_method_configuration", "plans"].forEach(function(field) {
-                frm.set_df_property(field, "read_only", true);
-            })
+        if (frm.is_new() || (!frm.doc.stripe_subscription_id && frm.doc.autocharge_method == "Setup Intent")) return;
+
+        ["autocharge_with_stripe", "autocharge_method", "mode_of_payment", "payment_gateway_account", "payment_method_configuration", "plans"].forEach(function(field) {
+            frm.set_df_property(field, "read_only", true);
+        });
         
-            frm.add_custom_button("Look for Unallocated Stripe Transactions", function() {
+        frm.add_custom_button("Look for Unallocated Stripe Transactions", function() {
+            frappe.call({
+                method: "erpusa.stripe_plus.api.webhook_receiver_subscription.find_unallocated_payments",
+                freeze: true,
+                freeze_message: __("Finding Unallocated Payments"),
+                args: {
+                    subscription_name: frm.doc.name,
+                    customer_name: frm.doc.party,
+                    stripe_subscription: frm.doc.stripe_subscription_id,
+                    payment_gateway: frm.doc.payment_gateway
+                },
+                callback: function (r) {
+                    if (r.message) {
+                        let unallocated_payments_dialog = new frappe.ui.Dialog({
+                            size: "extra-large",
+                            title: "Unallocated Stripe Transactions",
+                            fields: [
+                                {
+                                    fieldname: 'instructions',
+                                    fieldtype: 'HTML',
+                                    options: `
+                                        <p>The table below shows Stripe Transactions that don't have Payment Entries yet. Select the Stripe Transaction you'd like to allocate.</p>
+                                        <p>
+                                            <b>Note:</b> 
+                                            <span>Payments will be automatically applied to any unpaid Sales Invoices. If there are none, an Advance Payment will be created instead.</span>
+                                        </p>
+                                    `
+                                },
+                                {
+                                    fieldname: 'unallocated_stripe_transactions',
+                                    fieldtype: 'Table',
+                                    cannot_add_rows: 1,
+                                    cannot_delete_rows: 1,
+                                    in_place_edit: 0,
+                                    data: r.message.unallocated_stripe_transactions,
+                                    fields: [
+                                        {
+                                            fieldname: 'name',
+                                            fieldtype: 'Link',
+                                            label: 'Transaction',
+                                            options: 'Stripe Transaction',
+                                            read_only: 1,
+                                            in_list_view: 1,
+                                            columns: 4
+                                        },
+                                        {
+                                            fieldname: 'amount',
+                                            fieldtype: 'Currency',
+                                            label: 'Amount',
+                                            read_only: 1,
+                                            in_list_view: 1,
+                                            columns: 1
+                                        },
+                                        {
+                                            fieldname: 'payment_method_type',
+                                            fieldtype: 'Data',
+                                            label: 'Payment Method',
+                                            read_only: 1,
+                                            in_list_view: 1,
+                                            columns: 2
+                                        },
+                                        {
+                                            fieldname: 'created',
+                                            fieldtype: 'Datetime',
+                                            label: 'Received',
+                                            in_list_view: 1,
+                                            read_only: 1,
+                                            columns: 3
+                                        }
+                                    ]
+                                }
+                            ]
+                        });
+
+                        if (r.message.unallocated_stripe_transactions.length > 0) {
+                            unallocated_payments_dialog.set_primary_action("Allocate Payments", function() {
+                                frappe.call({
+                                    method: "erpusa.stripe_plus.api.webhook_receiver_subscription.allocate_payments",
+                                    freeze: true,
+                                    freeze_message: __("Allocating Payments"),
+                                    args: {
+                                        subscription: frm.doc.name,
+                                        stripe_transactions: r.message.unallocated_stripe_transactions,
+                                        invoice_count: r.message.invoice_count,
+                                        payment_gateway: frm.doc.payment_gateway
+                                    },
+                                    callback: function (r) {
+                                        unallocated_payments_dialog.hide();
+                                    }
+                                });
+                            });
+                        }
+
+                        unallocated_payments_dialog.show();
+                    }
+                }
+            })
+        }, tools_button);
+    },
+
+    insert_update_subscription: function (frm) {
+        if (frm.is_new()) return;
+
+        frm.add_custom_button(
+            __("Apply an Update Request"),
+            function () {
                 frappe.call({
-                    method: "erpusa.stripe_plus.api.webhook_receiver_subscription.find_unallocated_payments",
-                    freeze: true,
-                    freeze_message: __("Finding Unallocated Payments"),
+                    method: "erpusa.stripe_plus.api.webhook_receiver_subscription.fetch_subscription_update_requests",
                     args: {
-                        subscription_name: frm.doc.name,
-                        customer_name: frm.doc.party,
-                        stripe_subscription: frm.doc.stripe_subscription_id,
-                        payment_gateway: frm.doc.payment_gateway
+                        subscription: frm.doc.name
                     },
                     callback: function (r) {
                         if (r.message) {
-                            let unallocated_payments_dialog = new frappe.ui.Dialog({
+                            let update_request_select_dialog = new frappe.ui.Dialog({
+                                title: __("Choose an Update Request to Apply"),
                                 size: "extra-large",
-                                title: "Unallocated Stripe Transactions",
                                 fields: [
                                     {
-                                        fieldname: 'instructions',
-                                        fieldtype: 'HTML',
-                                        options: `
-                                            <p>The table below shows Stripe Transactions that don't have Payment Entries yet. Select the Stripe Transaction you'd like to allocate.</p>
-                                            <p>
-                                                <b>Note:</b> 
-                                                <span>Payments will be automatically applied to any unpaid Sales Invoices. If there are none, an Advance Payment will be created instead.</span>
-                                            </p>
-                                        `
+                                        fieldtype: "HTML",
+                                        options: `<p>${__("Select an update request from the table below. Click the 'Apply Update/s from Request' button to automatically apply the changes requested by the customer.")}</p>`
                                     },
                                     {
-                                        fieldname: 'unallocated_stripe_transactions',
-                                        fieldtype: 'Table',
+                                        fieldtype: "Table",
+                                        fieldname: "update_requests",
                                         cannot_add_rows: 1,
                                         cannot_delete_rows: 1,
                                         in_place_edit: 0,
-                                        data: r.message.unallocated_stripe_transactions,
                                         fields: [
                                             {
-                                                fieldname: 'name',
-                                                fieldtype: 'Link',
-                                                label: 'Transaction',
-                                                options: 'Stripe Transaction',
-                                                read_only: 1,
+                                                fieldname: "name",
+                                                fieldtype: "Link",
+                                                label: "Request ID",
+                                                options: "Subscription Update Request",
                                                 in_list_view: 1,
-                                                columns: 4
-                                            },
-                                            {
-                                                fieldname: 'amount',
-                                                fieldtype: 'Currency',
-                                                label: 'Amount',
                                                 read_only: 1,
-                                                in_list_view: 1,
-                                                columns: 1
-                                            },
-                                            {
-                                                fieldname: 'payment_method_type',
-                                                fieldtype: 'Data',
-                                                label: 'Payment Method',
-                                                read_only: 1,
-                                                in_list_view: 1,
                                                 columns: 2
                                             },
                                             {
-                                                fieldname: 'created',
-                                                fieldtype: 'Datetime',
-                                                label: 'Received',
+                                                fieldname: "creation",
+                                                fieldtype: "Datetime",
+                                                label: "Date Requested",
+                                                in_list_view: 1,
+                                                read_only: 1,
+                                                columns: 2
+                                            },
+                                            {
+                                                fieldname: "request_type",
+                                                fieldtype: "Data",
+                                                label: "Type",
+                                                in_list_view: 1,
+                                                read_only: 1,
+                                                columns: 2
+                                            },
+                                            {
+                                                fieldname: "details",
+                                                fieldtype: "Long Text",
+                                                label: "Request Details",
                                                 in_list_view: 1,
                                                 read_only: 1,
                                                 columns: 3
+                                            },
+                                            {
+                                                fieldname: "additional_information",
+                                                fieldtype: "Long Text",
+                                                label: "Customer Notes",
+                                                in_list_view: 1,
+                                                read_only: 1,
+                                                columns: 1
                                             }
-                                        ]
+                                        ],
+                                        data: r.message
                                     }
                                 ]
                             });
 
-                            if (r.message.unallocated_stripe_transactions.length > 0) {
-                                unallocated_payments_dialog.set_primary_action("Allocate Payments", function() {
-                                    frappe.call({
-                                        method: "erpusa.stripe_plus.api.webhook_receiver_subscription.allocate_payments",
-                                        freeze: true,
-                                        freeze_message: __("Allocating Payments"),
-                                        args: {
-                                            subscription: frm.doc.name,
-                                            stripe_transactions: r.message.unallocated_stripe_transactions,
-                                            invoice_count: r.message.invoice_count,
-                                            payment_gateway: frm.doc.payment_gateway
-                                        },
-                                        callback: function (r) {
-                                            unallocated_payments_dialog.hide();
-                                        }
-                                    });
-                                });
-                            }
+                            update_request_select_dialog.set_primary_action(
+                                __("Apply Update/s from Request"),
+                                function () {
+                                    update_request_select_dialog.hide();
 
-                            unallocated_payments_dialog.show();
+                                    let selected_rows = update_request_select_dialog.get_values().update_requests;
+                                    let selected_row_count = selected_rows.filter(row => row.__checked === 1).length;
+                                    let selected = selected_rows[0];
+                                    let request_type = selected.request_type;
+
+                                    if (selected_row_count === 0) frappe.throw(__("Select a request."));
+
+                                    if (selected_row_count > 1) frappe.throw(__("You can only apply a request one at a time."));
+
+                                    let approve_update_request_dialog = null;
+
+                                    function displayApproveRequestDialog (run_after=null, args=null) {
+                                        if (!approve_update_request_dialog) {
+                                            approve_update_request_dialog = frappe.prompt([
+                                                {
+                                                    fieldname: "name",
+                                                    fieldtype: "Data",
+                                                    label: "Request ID",
+                                                    read_only: 1,
+                                                    default: selected_rows[0].name
+                                                },
+                                                {
+                                                    fieldname: "status",
+                                                    fieldtype: "Data",
+                                                    label: "Status",
+                                                    read_only: 1,
+                                                    default: "Approved"
+                                                },
+                                                {
+                                                    fieldname: "notes",
+                                                    fieldtype: "Long Text",
+                                                    label: "Notes",
+                                                },
+                                            ], (values) => {
+                                                if (run_after) {
+                                                    frappe.call({
+                                                        method: "erpusa.stripe_plus.api.webhook_receiver_subscription.approve_update_request",
+                                                        args: {
+                                                            update_request_name: values.name,
+                                                            notes: values.notes 
+                                                        },
+                                                        callback: function (r) {
+                                                            if (!r.exec) {
+                                                                if (args) {
+                                                                    run_after(args);
+                                                                }
+                                                                else {
+                                                                    run_after();
+                                                                }
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                                else {
+                                                    frappe.call({
+                                                        method: "erpusa.stripe_plus.api.webhook_receiver_subscription.update_subscription",
+                                                        freeze: true,
+                                                        freeze_message: __("Approving Request"),
+                                                        args: {
+                                                            subscription_name: frm.doc.name,
+                                                            payment_gateway: frm.doc.payment_gateway,
+                                                            stripe_subscription_id: frm.doc.stripe_subscription_id,
+                                                            update_request_name: values.name,
+                                                            notes: values.notes 
+                                                        },
+                                                        callback: function (r) {
+                                                            if (!r.exec) {
+                                                                frm.reload_doc();
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                                
+                                            });
+                                        }
+                                        else {
+                                            approve_update_request_dialog.show();
+                                        }
+
+                                    }
+
+                                    if (!["Cancellation", "Resubscription"].includes(request_type)) {
+                                        let changes = selected.to_change;
+                                        changes.forEach(function (change) {
+                                            if (Array.isArray(change.new_value)) {
+                                                change.new_value.forEach(function (nv) {
+                                                    let fieldname = change.fieldname;
+                                                    let plan_index = frm.doc[fieldname].findIndex(plan => plan.name === nv.plan_id);
+                                                    frm.doc[fieldname][plan_index].qty = nv.new_qty;
+                                                })
+                                            }
+                                            else {
+                                                frm.set_value(change.fieldname, change.new_value);
+                                            }
+                                            frm.refresh_field(change.fieldname);
+                                        });
+                                        
+                                        changes.forEach(function (change, index) {
+                                            setTimeout(() => {
+                                                frm.scroll_to_field(change.fieldname);
+                                            }, index === 0? 0 : 1500);
+                                        });
+                                    
+                                        frappe.show_alert({
+                                            message: __("Successfully Applied " + request_type),
+                                            indicator: "green"
+                                        });
+
+                                        frm.dirty();
+                                        frm.disable_save();
+                                        frm.page.set_primary_action(__("Apply Changes"), 
+                                            function () {
+                                                displayApproveRequestDialog();
+                                            }
+                                        );
+                                    }
+
+                                    if (request_type == "Cancellation") {
+                                        if (selected.cancel_today) {
+                                            frm.events.cancel_subscription(frm, displayApproveRequestDialog);
+                                        }
+                                        else {
+                                            frm.set_value("end_date", selected.cancellation_date);
+                                            frm.set_value("cancel_at_period_end", 1);
+                                            frm.refresh_field("end_date");
+                                            frm.refresh_field("cancel_at_period_end");
+                                            frm.scroll_to_field("end_date");
+                                            frappe.show_alert({
+                                                message: __("Successfully Scheduled a Cancellation"),
+                                                indicator: "green"
+                                            });
+                                        }
+                                    }
+
+                                    if(request_type == "Resubscription") {
+                                        if (selected.resubscribe_today) {
+                                            frm.events.restart_subscription(frm, selected.resubscription_start_date, selected.resubscription_end_date, displayApproveRequestDialog);
+                                        }
+                                        else {
+                                            frm.set_value("start_date", selected.resubscription_start_date);
+                                            frm.refresh_field("start_date");
+                                            frm.scroll_to_field("start_date");
+                                            frappe.show_alert({
+                                                message: __("Successfully Scheduled a Renewal"),
+                                                indicator: "green"
+                                            });
+                                        }
+                                    }
+                                }
+                            );
+                            update_request_select_dialog.show();
                         }
                     }
                 })
-            }, tools_button)
-
-        }
-    },
-
-    insert_update_subscription: function (frm) {
-        if (!frm.is_new()) {
-            frm.add_custom_button(
-                __("Apply an Update Request"),
-                function () {
-                    frappe.call({
-                        method: "erpusa.stripe_plus.api.webhook_receiver_subscription.fetch_subscription_update_requests",
-                        args: {
-                            subscription: frm.doc.name
-                        },
-                        callback: function (r) {
-                            if (r.message) {
-                                let update_request_select_dialog = new frappe.ui.Dialog({
-                                    title: __("Choose an Update Request to Apply"),
-                                    size: "extra-large",
-                                    fields: [
-                                        {
-                                            fieldtype: "HTML",
-                                            options: `<p>${__("Select an update request from the table below. Click the 'Apply Update/s from Request' button to automatically apply the changes requested by the customer.")}</p>`
-                                        },
-                                        {
-                                            fieldtype: "Table",
-                                            fieldname: "update_requests",
-                                            cannot_add_rows: 1,
-                                            cannot_delete_rows: 1,
-                                            in_place_edit: 0,
-                                            fields: [
-                                                {
-                                                    fieldname: "name",
-                                                    fieldtype: "Link",
-                                                    label: "Request ID",
-                                                    options: "Subscription Update Request",
-                                                    in_list_view: 1,
-                                                    read_only: 1,
-                                                    columns: 2
-                                                },
-                                                {
-                                                    fieldname: "creation",
-                                                    fieldtype: "Datetime",
-                                                    label: "Date Requested",
-                                                    in_list_view: 1,
-                                                    read_only: 1,
-                                                    columns: 2
-                                                },
-                                                {
-                                                    fieldname: "request_type",
-                                                    fieldtype: "Data",
-                                                    label: "Type",
-                                                    in_list_view: 1,
-                                                    read_only: 1,
-                                                    columns: 2
-                                                },
-                                                {
-                                                    fieldname: "details",
-                                                    fieldtype: "Long Text",
-                                                    label: "Request Details",
-                                                    in_list_view: 1,
-                                                    read_only: 1,
-                                                    columns: 3
-                                                },
-                                                {
-                                                    fieldname: "additional_information",
-                                                    fieldtype: "Long Text",
-                                                    label: "Customer Notes",
-                                                    in_list_view: 1,
-                                                    read_only: 1,
-                                                    columns: 1
-                                                }
-                                            ],
-                                            data: r.message
-                                        }
-                                    ]
-                                });
-
-                                update_request_select_dialog.set_primary_action(
-                                    __("Apply Update/s from Request"),
-                                    function () {
-                                        update_request_select_dialog.hide();
-
-                                        let selected_rows = update_request_select_dialog.get_values().update_requests;
-                                        let selected_row_count = selected_rows.filter(row => row.__checked === 1).length;
-                                        let selected = selected_rows[0];
-                                        let request_type = selected.request_type;
-
-                                        if (selected_row_count === 0) frappe.throw(__("Select a request."));
-
-                                        if (selected_row_count > 1) frappe.throw(__("You can only apply a request one at a time."));
-
-                                        let approve_update_request_dialog = null;
-
-                                        function displayApproveRequestDialog (run_after=null, args=null) {
-                                            if (!approve_update_request_dialog) {
-                                                approve_update_request_dialog = frappe.prompt([
-                                                    {
-                                                        fieldname: "name",
-                                                        fieldtype: "Data",
-                                                        label: "Request ID",
-                                                        read_only: 1,
-                                                        default: selected_rows[0].name
-                                                    },
-                                                    {
-                                                        fieldname: "status",
-                                                        fieldtype: "Data",
-                                                        label: "Status",
-                                                        read_only: 1,
-                                                        default: "Approved"
-                                                    },
-                                                    {
-                                                        fieldname: "notes",
-                                                        fieldtype: "Long Text",
-                                                        label: "Notes",
-                                                    },
-                                                ], (values) => {
-                                                    if (run_after) {
-                                                        frappe.call({
-                                                            method: "erpusa.stripe_plus.api.webhook_receiver_subscription.approve_update_request",
-                                                            args: {
-                                                                update_request_name: values.name,
-                                                                notes: values.notes 
-                                                            },
-                                                            callback: function (r) {
-                                                                if (!r.exec) {
-                                                                    if (args) {
-                                                                        run_after(args);
-                                                                    }
-                                                                    else {
-                                                                        run_after();
-                                                                    }
-                                                                }
-                                                            }
-                                                        });
-                                                    }
-                                                    else {
-                                                        frappe.call({
-                                                            method: "erpusa.stripe_plus.api.webhook_receiver_subscription.update_subscription",
-                                                            freeze: true,
-                                                            freeze_message: __("Approving Request"),
-                                                            args: {
-                                                                subscription_name: frm.doc.name,
-                                                                payment_gateway: frm.doc.payment_gateway,
-                                                                stripe_subscription_id: frm.doc.stripe_subscription_id,
-                                                                update_request_name: values.name,
-                                                                notes: values.notes 
-                                                            },
-                                                            callback: function (r) {
-                                                                if (!r.exec) {
-                                                                    frm.reload_doc();
-                                                                }
-                                                            }
-                                                        });
-                                                    }
-                                                    
-                                                });
-                                            }
-                                            else {
-                                                approve_update_request_dialog.show();
-                                            }
-
-                                        }
-
-                                        if (!["Cancellation", "Resubscription"].includes(request_type)) {
-                                            let changes = selected.to_change;
-                                            changes.forEach(function (change) {
-                                                if (Array.isArray(change.new_value)) {
-                                                    change.new_value.forEach(function (nv) {
-                                                        let fieldname = change.fieldname;
-                                                        let plan_index = frm.doc[fieldname].findIndex(plan => plan.name === nv.plan_id);
-                                                        frm.doc[fieldname][plan_index].qty = nv.new_qty;
-                                                    })
-                                                }
-                                                else {
-                                                    frm.set_value(change.fieldname, change.new_value);
-                                                }
-                                                frm.refresh_field(change.fieldname);
-                                            });
-                                            
-                                            changes.forEach(function (change, index) {
-                                                setTimeout(() => {
-                                                    frm.scroll_to_field(change.fieldname);
-                                                }, index === 0? 0 : 1500);
-                                            });
-                                        
-                                            frappe.show_alert({
-                                                message: __("Successfully Applied " + request_type),
-                                                indicator: "green"
-                                            });
-
-                                            frm.dirty();
-                                            frm.disable_save();
-                                            frm.page.set_primary_action(__("Apply Changes"), 
-                                                function () {
-                                                    displayApproveRequestDialog();
-                                                }
-                                            );
-                                        }
-
-                                        if (request_type == "Cancellation") {
-                                            if (selected.cancel_today) {
-                                                frm.events.cancel_subscription(frm, displayApproveRequestDialog);
-                                            }
-                                            else {
-                                                frm.set_value("end_date", selected.cancellation_date);
-                                                frm.set_value("cancel_at_period_end", 1);
-                                                frm.refresh_field("end_date");
-                                                frm.refresh_field("cancel_at_period_end");
-                                                frm.scroll_to_field("end_date");
-                                                frappe.show_alert({
-                                                    message: __("Successfully Scheduled a Cancellation"),
-                                                    indicator: "green"
-                                                });
-                                            }
-                                        }
-
-                                        if(request_type == "Resubscription") {
-                                            if (selected.resubscribe_today) {
-                                                frm.events.restart_subscription(frm, selected.resubscription_start_date, selected.resubscription_end_date, displayApproveRequestDialog);
-                                            }
-                                            else {
-                                                frm.set_value("start_date", selected.resubscription_start_date);
-                                                frm.refresh_field("start_date");
-                                                frm.scroll_to_field("start_date");
-                                                frappe.show_alert({
-                                                    message: __("Successfully Scheduled a Renewal"),
-                                                    indicator: "green"
-                                                });
-                                            }
-                                        }
-                                    }
-                                );
-                                update_request_select_dialog.show();
-                            }
-                        }
-                    })
-                },
-                tools_button
-            );
-        }
+            },
+            tools_button
+        );
     },
 
     toggle_email_queue_link: function (frm) {
-        if (frm.doc.email_queue) {
-            frappe.call({
-                method: "erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings.email_queue_exists",
-                args: {
-                    email_queue: frm.doc.email_queue,
-                    return_link: true
-                },
-                callback: function (r) {
-                    if (r.message) {
-                        frm.set_df_property("email_queue", "description", 
-                            `<small><a href=${r.message} target="_blank">Open Email Queue doc</a></small>`
-                        )
-                    }
-                    else {
-                        frm.set_df_property("email_queue", "description", "<small>Email Queue doc already deleted and can't be viewed.</small>")
-                    }
+        if (!frm.doc.email_queue) return;
+
+        frappe.call({
+            method: "erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings.email_queue_exists",
+            args: {
+                email_queue: frm.doc.email_queue,
+                return_link: true
+            },
+            callback: function (r) {
+                if (r.message) {
+                    frm.set_df_property("email_queue", "description", 
+                        `<small><a href=${r.message} target="_blank">Open Email Queue doc</a></small>`
+                    )
                 }
-            });
-        }
+                else {
+                    frm.set_df_property("email_queue", "description", "<small>Email Queue doc already deleted and can't be viewed.</small>")
+                }
+            }
+        });
     }
 })
 

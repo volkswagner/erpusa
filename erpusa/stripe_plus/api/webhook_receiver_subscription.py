@@ -8,6 +8,7 @@ from frappe.exceptions import TimestampMismatchError
 from erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings import get_api_key_secret, get_representative_email_address, get_bank_account_for_payment_entry, get_bank_account_for_payment_request
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings import SUBSCRIPTION_STATUS_VERBOSE, METHODS_FULLNAME
+from erpnext.accounts.doctype.subscription.subscription import is_prorate
 
 def receive_stripe_subscription_events(data, type):
     if data.get("object") == "subscription":
@@ -21,42 +22,52 @@ def receive_stripe_subscription_events(data, type):
         process_invoice_object(data, type)
 
 def process_subscription_object(data):
+    user_to_authorize = frappe.db.get_single_value("Stripe Plus Settings", "user_to_authorize")
+
+     # check if authorized user is set
+    if not user_to_authorize:
+        return
+    
     # get metadata to look for associated ERPNext subscription
     subscription_name = data.get("metadata", {}).get("erp_subscription_name")
-
-    frappe.log_error(str(subscription_name))
 
     # check if subscription exists and set the stripe id and status
     if not subscription_name:
         return
+
+    subscription_doc = frappe.get_doc("Subscription", subscription_name)
+
+    if subscription_doc.autocharge_method == "Setup Intent":
+        return
     
     # check if subscription already has stripe_subscription_id (stripe subscription is new)
-
-    frappe.log_error(str(frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_id")))
     subscription_id = data.get("id")
-    if not frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_id"):
-        
-        frappe.log_error(str(frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_status")))
-        frappe.log_error(str(frappe.db.get_value("Subscription", subscription_name, "end_date")))
-        # if stripe is already linked with ERPNext, update the cancellation date if appplicable
-        if not frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_status") and frappe.db.get_value("Subscription", subscription_name, "end_date"):
+    if not subscription_doc.stripe_subscription_id and not subscription_doc.stripe_subscription_status:
+        if subscription_doc.end_date:
             import stripe
-            stripe.api_key = get_api_key_secret(payment_gateway=frappe.db.get_value("Subscription", subscription_name, "payment_gateway"))
+            stripe.api_key = get_api_key_secret(payment_gateway=subscription_doc.payment_gateway)
             stripe.Subscription.modify(
                 subscription_id, 
                 cancel_at=int(
-                    (datetime.datetime.combine(frappe.db.get_value("Subscription", subscription_name, "end_date"), datetime.time()))
+                    (datetime.datetime.combine(subscription_doc.end_date, datetime.time()))
                     .timestamp()
                 )
             )
-        
-        frappe.log_error(str(data.get("status")))
         # if the stripe subscription is about to be active, send a welcome message and create a user before updating the subscription's stripe_subscription_status field
-        if not frappe.db.get_value("Subscription", subscription_name, "stripe_subscription_status") and data.get("status") == "active":
+        if data.get("status") in ["active", "trialing"]:
             subscription_postcreation(subscription_name, subscription_id)
 
-    frappe.db.set_value("Subscription", subscription_name, "stripe_subscription_id", subscription_id)
-    frappe.db.set_value("Subscription", subscription_name, "stripe_subscription_status", SUBSCRIPTION_STATUS_VERBOSE[data.get("status")])
+            subscription_doc.append("update_history", {
+                "update_type": "Autocharge Started",
+                "update_datetime": frappe.utils.now_datetime(),
+                "reference": subscription_id,
+                "remarks": f"""{_("Method")}: {subscription_doc.autocharge_method}"""
+            })
+
+    subscription_doc.stripe_subscription_id = subscription_id
+    subscription_doc.stripe_subscription_status = SUBSCRIPTION_STATUS_VERBOSE[data.get("status")]
+
+    subscription_doc.save(ignore_permissions=True)
 
 def subscription_postcreation(subscription_name, subscription_id):
     representative = frappe.db.get_value("Subscription", subscription_name, "user_account_representative")
@@ -440,7 +451,7 @@ def cancel_subscription(subscription_name):
         frappe.throw(_("Failed to update Subscription history."))
       
 @frappe.whitelist()
-def renew_subscription(subscription_name, new_start_date, autocharge_with_stripe, mode_of_payment, company, new_end_date=None, payment_method_configuration=None):
+def renew_subscription(subscription_name, new_start_date, autocharge_with_stripe, autocharge_method, mode_of_payment, company, new_end_date=None, payment_method_configuration=None):
   if new_start_date < str(frappe.utils.getdate()) or (new_end_date and new_end_date < str(frappe.utils.getdate())):
     frappe.throw(_("The new dates should be set in the future."))
     
@@ -464,6 +475,7 @@ def renew_subscription(subscription_name, new_start_date, autocharge_with_stripe
         "start_date": new_start_date,
         "end_date": new_end_date,
         "autocharge_with_stripe": autocharge_with_stripe,
+        "autocharge_method": autocharge_method,
         "mode_of_payment": mode_of_payment,
         "payment_method_configuration": payment_method_configuration,
         "account": account_details["account"],
@@ -790,7 +802,14 @@ def notify_user_advance_payment(mp_doc, reference_no):
         )
 
 @frappe.whitelist()
-def find_advance_payments(customer):
+def find_advance_payments(subscription, customer):
+    subscription_doc = frappe.get_doc("Subscription", subscription)
+    subscription_items = subscription_doc.get_items_from_plans(subscription_doc.plans, is_prorate())
+    subscription_total = 0
+
+    for item in subscription_items:
+        subscription_total = subscription_total + (item['qty'] * item['rate'])
+
     return frappe.db.get_all(
         "Payment Entry",
         filters={
@@ -798,6 +817,7 @@ def find_advance_payments(customer):
                 "Payment Entry Reference",
                 pluck="parent"
             )],
+            "paid_amount": subscription_total,
             "reference_no": ["like", "pi%"],
             "party": customer,
             "status": "Submitted"
@@ -991,3 +1011,81 @@ def redisplay_payment_method(payment_method_id, payment_gateway):
         frappe.throw(_("Couldn't find the payment method from stripe.com."))
 
     frappe.msgprint(_("Successfully allowed redisplay for payment method."))
+
+@frappe.whitelist()
+def migrate_to_setup_intent(subscription, customer, stripe_subscription_id, payment_gateway):
+    unpaid_sales_invoices = frappe.db.get_all("Sales Invoice", filters={'subscription': subscription, 'status': ["!=", "Paid"], 'docstatus': ["=", 1]})
+    unallocated_advance_payments = find_advance_payments(subscription, customer)
+
+    if unpaid_sales_invoices:
+        frappe.throw(_("Can't perform migration. Customer has {unpaid_sales_invoices} Unpaid Sales Invoice/s.").format(unpaid_sales_invoices=len(unpaid_sales_invoices)))
+
+    if unallocated_advance_payments:
+        frappe.throw(_("Can't perform migration. Customer has {unallocated_advance_payments} Unallocated Advance Payment/s.").format(unallocated_advance_payments=len(unallocated_advance_payments)))
+
+    import stripe
+    stripe.api_key = get_api_key_secret(payment_gateway=payment_gateway)
+
+    stripe_subscription = None
+    customer_id = None
+    payment_method = None
+    setup_intent = None
+
+    try:
+        stripe_subscription = stripe.Subscription.retrieve(stripe_subscription_id)
+
+    except Exception as e:
+        frappe.throw(
+            title=_("Migration Failed"),
+            msg=str(e)
+        )
+
+    if not stripe_subscription:
+        frappe.throw(
+            title=_("Migration Failed"),
+            msg=_("The Subscription does not exist.")
+        )
+
+    customer_id = stripe_subscription.get('customer')
+    payment_method = stripe_subscription.get('default_payment_method')
+
+    if not (customer_id or payment_method):
+        frappe.throw(
+            title=_("Migration Failed"),
+            msg=_("Couldn't determine the customer and payment method from Subscription.")
+        )
+
+    try:
+        setup_intent = stripe.SetupIntent.create(
+            customer=customer_id,
+            payment_method=payment_method
+        )
+    except Exception as e:
+        frappe.throw(
+            title=_("Migration Failed"),
+            msg=str(e)
+        )
+
+    if not setup_intent:        
+        frappe.throw(
+            title=_("Migration Failed"),
+            msg=_("The Setup Intent creation failed")
+        )
+
+    frappe.db.set_value("Subscription", subscription, "autocharge_method", "Setup Intent")
+    frappe.db.set_value("Subscription", subscription, "stripe_subscription_id", setup_intent.get('id'))
+    frappe.db.set_value("Subscription", subscription, "stripe_subscription_status", None)
+    frappe.db.commit()
+
+    try:
+        stripe_subscription = stripe.Subscription.cancel(stripe_subscription_id)
+    except stripe.error.InvalidRequestError as e:
+        frappe.throw(
+            title=_("Migration Failed"),
+            msg=str(e)
+        )
+
+    frappe.msgprint(
+        title=_("Migration Successful"),
+        msg=_("Starting today, invoices for this subscription will be automatically paid when they are created.")
+    )

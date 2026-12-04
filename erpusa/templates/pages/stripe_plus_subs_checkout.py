@@ -9,6 +9,8 @@ from payments.templates.pages.stripe_checkout import get_api_key
 from payments.payment_gateways.doctype.stripe_settings.stripe_settings import (get_gateway_controller)
 from erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings import get_api_key_secret
 from urllib.parse import urlencode
+from frappe.utils import getdate, today
+import datetime
 
 no_cache = 1
 
@@ -60,10 +62,12 @@ def get_context(context):
 @frappe.whitelist(allow_guest=True)
 def create_checkout_session(data):
     stripe.api_key = get_api_key_secret(data.get("gateway_controller"))
+    subscription_name = data.get('subscription')
+    subscription_details = frappe.db.get_value("Subscription", subscription_name, ["payment_gateway", "autocharge_method", "start_date"], as_dict=True)
     line_items = []
     return_url_params = {
-        'subscription_name': data.get('subscription'),
-        'payment_gateway': frappe.db.get_value('Subscription', data.get('subscription'), 'payment_gateway')
+        'subscription_name': subscription_name,
+        'payment_gateway': subscription_details.get("payment_gateway")
     }
     
     for subscription_plan in frappe.db.get_all("Subscription Plan Detail", filters={"parent": data.get("subscription")}, fields=["plan", "qty"]):
@@ -72,20 +76,29 @@ def create_checkout_session(data):
             'quantity': subscription_plan.qty
         })
 
-    if frappe.db.get_value("Subscription", data.get('subscription'), "autocharge_method") != "Setup Intent":
+    if subscription_details.get("autocharge_method") != "Setup Intent":
+        subscription_data = {
+            "metadata": {
+                "erp_subscription_name": data.get("subscription")
+            }
+        }
+
+        if getdate(subscription_details.get("start_date")) > getdate(today()):
+            subscription_data['trial_end'] = int((datetime.datetime.combine(subscription_details.get("start_date"), datetime.time())).timestamp())
+
         try:
             session = stripe.checkout.Session.create(
                 ui_mode = "embedded",
                 mode="subscription",
                 customer=frappe.db.get_value("Customer", data.get("customer"), "stripe_customer_id"),
                 line_items=line_items,
-                subscription_data={
-                    "metadata": {
-                        "erp_subscription_name": data.get("subscription")
-                    }
-                },
+                subscription_data=subscription_data,
                 return_url=f"{frappe.utils.get_url()}/stripe_plus_subs_return?session_id={{CHECKOUT_SESSION_ID}}&{urlencode(return_url_params)}",
-                payment_method_configuration=frappe.db.get_value("Stripe Payment Method Configuration", data.get("payment_configuration"), "stripe_configuration_id")
+                payment_method_configuration=frappe.db.get_value("Stripe Payment Method Configuration", data.get("payment_configuration"), "stripe_configuration_id"),
+                saved_payment_method_options={
+                    'payment_method_save': "enabled",
+                    'payment_method_remove': "enabled"
+                }
             )
             
         except Exception as e:
@@ -99,7 +112,7 @@ def create_checkout_session(data):
                 customer=frappe.db.get_value("Customer", data.get("customer"), "stripe_customer_id"),
                 setup_intent_data={
                     "metadata": {
-                        "erp_subscription_name": data.get("subscription")
+                        "erp_subscription_name": subscription_name
                     }
                 },
                 return_url=f"{frappe.utils.get_url()}/stripe_plus_subs_return?session_id={{CHECKOUT_SESSION_ID}}&{urlencode(return_url_params)}",
@@ -109,8 +122,8 @@ def create_checkout_session(data):
         except Exception as e:
             return str(e)
     
-    if frappe.db.exists("Subscription", data.get('subscription')):
-        frappe.db.set_value("Subscription", data.get('subscription'), "stripe_session_id", session['id'])
+    if frappe.db.exists("Subscription", subscription_name):
+        frappe.db.set_value("Subscription", subscription_name, "stripe_session_id", session['id'])
     
     return {"clientSecret": session['client_secret']}
 
