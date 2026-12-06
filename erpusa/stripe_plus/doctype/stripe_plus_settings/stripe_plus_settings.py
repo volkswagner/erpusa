@@ -291,10 +291,6 @@ def validate_subscription_stripe_plus_fields(subscription, method=None):
       
       if not frappe.db.count("Contact Email", filters={"parent": subscription.user_account_representative}):
         frappe.throw(_("The selected User Account Representative doesn't have an email. Set an email address for the contact or choose a different one."))
-        
-      if not subscription.generate_invoice_at == "Beginning of the current subscription period":
-        subscription.generate_invoice_at = "Beginning of the current subscription period"
-        frappe.msgprint(_("Field generate_invoice_at was changed to <b>Beginning of the current subscription period</b> to allow auto-charging with Stripe."))
 
       if not subscription.payment_gateway_account:
         frappe.throw(_("Payment Gateway Account is required to enable autocharging through Stripe."))

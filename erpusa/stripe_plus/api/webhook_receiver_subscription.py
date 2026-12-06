@@ -420,7 +420,7 @@ def cancel_subscription(subscription_name):
             subscription = stripe.Subscription.retrieve(subscription_doc.stripe_subscription_id)
         except stripe.error.InvalidRequestError as e:
             if e.code != 'resource_missing':
-                frappe.throw(_("Failed to find the associated Stripe.com subscription: {}").format(subscription_doc.stripe_subscription_id))
+                frappe.db.set_value("Subscription", subscription_name, "stripe_subscription_status", "Not Found")
 
         if subscription:
             # update Subscription status if not Active
@@ -437,7 +437,6 @@ def cancel_subscription(subscription_name):
                 # update stripe_subscription_status value
                 frappe.db.set_value("Subscription", subscription_name, "stripe_subscription_status", subscription.status.title())
     
-    frappe.db.set_value("Subscription", subscription_name, "stripe_subscription_status", "Not Found")
     subscription_doc = frappe.get_doc("Subscription", subscription_name)
     # log cancellation to Update History
     subscription_doc.append("update_history", {

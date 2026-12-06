@@ -805,7 +805,6 @@ def create_payment_entry(merchant_payment, display_errors=False):
                 pe_doc.references[index].allocated_amount = merchant_payment.gross_amount
             
         pe_doc.mode_of_payment = frappe.get_value("Payment Request", merchant_payment.associated_payment_request, "mode_of_payment")
-        pe_doc.paid_amount = merchant_payment.net_amount
 
         # apply Merchant Payment as deduction
         pe_doc.append("deductions", {
@@ -814,6 +813,10 @@ def create_payment_entry(merchant_payment, display_errors=False):
             "amount": merchant_payment.merchant_fee,
             "description": merchant_payment.name,
         })
+
+    pe_doc.received_amount = merchant_payment.net_amount
+    pe_doc.paid_amount = merchant_payment.net_amount
+    pe_doc.reference_no = payment_intent
 
     pe_doc.reference_no = payment_intent
     
