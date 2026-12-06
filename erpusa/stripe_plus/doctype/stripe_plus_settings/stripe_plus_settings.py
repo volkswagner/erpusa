@@ -9,7 +9,7 @@ import stripe
 import secrets
 from jinja2 import Template
 import re
-from frappe.utils import cint
+from frappe.utils import cint, getdate, today
 
 METHODS_FULLNAME = {
   "acss_debit": "Pre-authorized Debit Payments",
@@ -298,6 +298,17 @@ def validate_subscription_stripe_plus_fields(subscription, method=None):
 
       if not subscription.payment_gateway_account:
         frappe.throw(_("Payment Gateway Account is required to enable autocharging through Stripe."))
+
+      if subscription.autocharge_method == "Subscription" and subscription.start_date:
+        date_diff = frappe.utils.date_diff(subscription.start_date, frappe.utils.nowdate())
+
+        if  date_diff < 0:
+          frappe.throw(_("Because the start date is in the past, Subscription as the autocharge method is not recommended. Use Setup Intent instead."))
+
+        if date_diff > 0 and not subscription.trial_period_start:
+          frappe.msgprint(_("Because this subscription starts in the future and the autocharge method is Subscription, a corresponding Stripe subscription will be created in a trialing state and automatically become active on the start date."))
+
+
 
     if subscription.user_account_representative and not frappe.db.get_value("Contact", subscription.user_account_representative, "first_name"):
       frappe.throw(_("User account representative first name is required."))

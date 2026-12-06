@@ -1,0 +1,15 @@
+<table class="report-title" border="0" cellpadding="0" cellspacing="0" width="100%">
+	<tr>
+		<td>
+			<b>{{ _("Your subscription to") }} {{ subscription_display_name }} {{"has been renewed."}}</b>
+		</td>
+	</tr>
+	<tr>
+		<td>
+			<p>
+				<span>{{ _("Here's a link to your ") }}</span>
+				<a href="{{receipt_url}}" target="_blank">Stripe {{ _("receipt") }}</a>.
+			</p>
+		</td>
+	</tr>
+</table>

@@ -7,7 +7,7 @@ from frappe import _
 from frappe.utils import fmt_money, get_url_to_form, today, now, split_emails
 from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice
 from frappe.exceptions import TimestampMismatchError
-from erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings import get_bank_account_for_payment_entry
+from erpusa.stripe_plus.doctype.stripe_plus_settings.stripe_plus_settings import get_bank_account_for_payment_entry, get_representative_email_address
 from erpusa.stripe_plus.api.webhook_receiver_subscription import receive_stripe_subscription_events
 
 # stripe transaction fields
@@ -189,7 +189,7 @@ def process_stripe_events(payload, sig_header):
                 create_update_stripe_payout(data, log_doc, api_key)
             
             # process subscription-related events  
-            elif data.get("object") in ["invoice", "customer", "subscription"]:
+            elif data.get("object") in ["invoice", "customer", "subscription", "setup_intent"]:
                 receive_stripe_subscription_events(data, type)
 
             return "", 200
@@ -324,40 +324,64 @@ def handle_email_sending_and_logging(doc, data, metadata):
         return
 
     payment_request_docname = frappe.db.exists("Payment Request", {"reference_name": metadata.get("docname"), "docstatus": ["!=", 2]})
+    subscription_name = frappe.db.get_value("Sales Invoice", metadata.get("docname"), "subscription")
 
     # check if payment request is valid
-    if not (payment_request_docname and frappe.db.get_value("Payment Request", payment_request_docname, "email_to")):
+    if not ( (payment_request_docname and frappe.db.get_value("Payment Request", payment_request_docname, "email_to")) or subscription_name):
         return
 
     # check if Stripe Transaction is exists
     if not frappe.db.exists("Stripe Transaction", data.get("id")):
         return
-
+    
     # check if email has already been created for the transaction
     if frappe.db.exists("Email Queue", {"reference_name": f"{doc.name}_{doc.status}"}) or frappe.db.exists("Email Queue", {"reference_name": doc.name}):
         return
 
-    started_from_pending = frappe.db.count("Stripe Transaction Email Log", filters={"parent": doc.name, "status": "pending"}) and doc.status == "succeeded"
-    
-    frappe.sendmail(
-        recipients=split_emails(frappe.db.get_value("Payment Request", payment_request_docname, "email_to")),
-        subject="Your payment was successfully processed" if started_from_pending else "Thank you for your payment",
-        message=frappe.render_template(
-            "erpusa/templates/html/payment_receipt.html",
-            {
-                "started_from_pending": started_from_pending,
-                "processing_days": METHOD_PROCESSING_DAYS.get(doc.payment_method_type),
-                "status": doc.status,
-                "receipt_url": data.get("receipt_url"),
-            },
-        ),
-        reference_doctype="Stripe Transaction",
-        reference_name=f"{doc.name}_{doc.status}",
-        now=True
-    )
+    if payment_request_docname:
+        started_from_pending = frappe.db.count("Stripe Transaction Email Log", filters={"parent": doc.name, "status": "pending"}) and doc.status == "succeeded"
+        
+        frappe.sendmail(
+            recipients=split_emails(frappe.db.get_value("Payment Request", payment_request_docname, "email_to")),
+            subject="Your payment was successfully processed" if started_from_pending else "Thank you for your payment",
+            message=frappe.render_template(
+                "erpusa/templates/html/payment_receipt.html",
+                {
+                    "started_from_pending": started_from_pending,
+                    "processing_days": METHOD_PROCESSING_DAYS.get(doc.payment_method_type),
+                    "status": doc.status,
+                    "receipt_url": data.get("receipt_url"),
+                },
+            ),
+            reference_doctype="Stripe Transaction",
+            reference_name=f"{doc.name}_{doc.status}",
+            now=True
+        )
 
     # check if email was really sent and update email history
     email_log_name = frappe.db.exists("Email Queue", {"reference_name": f"{doc.name}_{doc.status}"})
+
+    if subscription_name:
+        representative = frappe.db.get_value("Subscription", subscription_name, "user_account_representative")
+        email_address = get_representative_email_address(
+            representative=representative,
+            log_title=f"Failed to send a welcome email for {subscription_name}.",
+            as_dict=False
+        )
+        frappe.sendmail(
+            recipients=email_address,
+            subject="Thank you for your continued support",
+            message=frappe.render_template(
+                "erpusa/templates/html/subscription_payment_receipt.html",
+                {
+                    "subscription_display_name": frappe.db.get_value("Subscription", subscription_name, "friendly_name") or subscription_name,
+                    "receipt_url": data.get("receipt_url"),
+                },
+            ),
+            reference_doctype="Stripe Transaction",
+            reference_name=f"{doc.name}_{doc.status}",
+            now=True
+        )
 
     if not email_log_name:
         return
@@ -411,7 +435,7 @@ def handle_accounting_automation(doc, metadata, api_key, event_type=None):
         notify_user_failed_payment(mp_doc)
         return
 
-    if doc.status in ["pending", "succeeded"] and mp_doc.associated_payment_request:
+    if doc.status in ["pending", "succeeded"] and (mp_doc.associated_payment_request or mp_doc.associated_subscription):
         # verify the metadata to create invoice
         if (metadata and metadata.get('doctype') and metadata.get('docname')) and (doc.paid and doc.receipt_url):
             if metadata.get('doctype') == "Sales Order" and not frappe.db.get_value("Payment Request", mp_doc.associated_payment_request, "do_not_create_invoice"):
@@ -646,6 +670,8 @@ def create_update_merchant_payment(stripe_transaction, metadata, api_key):
                 fieldname="name",
                 order_by="creation desc"
             )
+
+            mp_doc.associated_subscription = frappe.db.get_value("Sales Invoice", metadata.get("docname"), "subscription")
         
     try:
         mp_doc.flags.ignore_permissions = True
@@ -750,38 +776,46 @@ def create_payment_entry(merchant_payment, display_errors=False):
     
     frappe.set_user(user_to_authorize)
 
-    # get the Payment Request doc and fetch the cost_center from settings
-    pr_doc = frappe.get_doc("Payment Request", merchant_payment.associated_payment_request)
-    cost_center = frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_cost_center")
-
-    # reference the invoice instead of sales order if do_not_create_invoice is disabled
-    if not frappe.db.get_value("Payment Request", merchant_payment.associated_payment_request, "do_not_create_invoice"):
-        pr_doc.reference_doctype = "Sales Invoice"
-        pr_doc.reference_name = merchant_payment.associated_sales_invoice
-
-        si_doc = frappe.get_doc("Sales Invoice", merchant_payment.associated_sales_invoice) # get the invoice
-        si_items_with_cost_center = [item for item in si_doc.items if item.cost_center] # find the items in the invoice with cost center
-        max_si_item = max(si_items_with_cost_center, key=lambda item: item.net_amount) if si_items_with_cost_center else None # find the highest amount in the list
-        cost_center = max_si_item.cost_center if max_si_item.cost_center else frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_cost_center")
-
-    pe_doc = pr_doc.create_payment_entry(submit=False)
     
-    # sets the actual amount paid by the user
-    for index, reference in enumerate(pe_doc.references):
-        if reference.reference_name == pr_doc.reference_name:
-            pe_doc.references[index].allocated_amount = merchant_payment.gross_amount
-            
-    pe_doc.mode_of_payment = frappe.get_value("Payment Request", merchant_payment.associated_payment_request, "mode_of_payment") 
-    pe_doc.reference_no = payment_intent
-    pe_doc.paid_amount = merchant_payment.net_amount
+    if merchant_payment.associated_subscription:
+        from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+        pe_doc = get_payment_entry("Sales Invoice", merchant_payment.associated_sales_invoice)
+        pe_doc.mode_of_payment = frappe.get_value("Subscription", merchant_payment.associated_subscription, "mode_of_payment")
 
-    # apply Merchant Payment as deduction
-    pe_doc.append("deductions", {
-        "account": frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_account"),
-        "cost_center": cost_center,
-        "amount": merchant_payment.merchant_fee,
-        "description": merchant_payment.name,
-    })
+    else:
+        # get the Payment Request doc and fetch the cost_center from settings
+        pr_doc = frappe.get_doc("Payment Request", merchant_payment.associated_payment_request)
+        cost_center = frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_cost_center")
+
+        # reference the invoice instead of sales order if do_not_create_invoice is disabled
+        if not frappe.db.get_value("Payment Request", merchant_payment.associated_payment_request, "do_not_create_invoice"):
+            pr_doc.reference_doctype = "Sales Invoice"
+            pr_doc.reference_name = merchant_payment.associated_sales_invoice
+
+            si_doc = frappe.get_doc("Sales Invoice", merchant_payment.associated_sales_invoice) # get the invoice
+            si_items_with_cost_center = [item for item in si_doc.items if item.cost_center] # find the items in the invoice with cost center
+            max_si_item = max(si_items_with_cost_center, key=lambda item: item.net_amount) if si_items_with_cost_center else None # find the highest amount in the list
+            cost_center = max_si_item.cost_center if max_si_item.cost_center else frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_cost_center")
+
+        pe_doc = pr_doc.create_payment_entry(submit=False)
+        
+        # sets the actual amount paid by the user
+        for index, reference in enumerate(pe_doc.references):
+            if reference.reference_name == pr_doc.reference_name:
+                pe_doc.references[index].allocated_amount = merchant_payment.gross_amount
+            
+        pe_doc.mode_of_payment = frappe.get_value("Payment Request", merchant_payment.associated_payment_request, "mode_of_payment")
+        pe_doc.paid_amount = merchant_payment.net_amount
+
+        # apply Merchant Payment as deduction
+        pe_doc.append("deductions", {
+            "account": frappe.db.get_single_value("Stripe Plus Settings", "merchant_fee_account"),
+            "cost_center": cost_center,
+            "amount": merchant_payment.merchant_fee,
+            "description": merchant_payment.name,
+        })
+
+    pe_doc.reference_no = payment_intent
     
     # set the bank account
     if not pe_doc.bank_account and get_bank_account_for_payment_entry(pe_doc.payment_type, pe_doc.paid_from, pe_doc.paid_to, as_dict=False):
@@ -824,7 +858,7 @@ def create_payment_entry(merchant_payment, display_errors=False):
             frappe.throw(frappe.get_traceback())
         
     # submit Payment Entry doc according to settings
-    if frappe.db.get_single_value("Stripe Plus Settings", "auto_submit_payment"):
+    if frappe.db.get_single_value("Stripe Plus Settings", "auto_submit_payment") or merchant_payment.associated_subscription:
         try:
             pe_doc.submit() 
 

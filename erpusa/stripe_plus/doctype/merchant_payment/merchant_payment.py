@@ -105,7 +105,7 @@ def retry_payment_entry_now(merchant_payment=None):
 		)
 
 	else:
-		if not merchant_payment.associated_subscription:
+		if not merchant_payment.associated_subscription or frappe.db.get_value("Subscription", merchant_payment.associated_subscription, "autocharge_method") == "Setup Intent":
 			payment_entry = create_payment_entry(merchant_payment, True)
 
 		else:
