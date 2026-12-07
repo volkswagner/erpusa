@@ -1,0 +1,179 @@
+<style>
+    @page {
+        margin: 10mm;
+    }
+    .print-format {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        color: #1f272e;
+        padding: 10px;
+        font-size: 11px;
+        width: 100% !important;
+        max-width: none !important;
+    }
+    .statement-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 2px solid #36414c;
+        padding-bottom: 15px;
+        margin-bottom: 20px;
+    }
+    .company-title {
+        font-size: 18px;
+        font-weight: 700;
+        color: #1f272e;
+        margin: 0 0 4px 0;
+    }
+    .statement-title {
+        font-size: 16px;
+        font-weight: 600;
+        text-transform: uppercase;
+        color: #526377;
+        margin: 0;
+        text-align: right;
+    }
+    .statement-meta {
+        font-size: 11px;
+        color: #526377;
+        text-align: right;
+    }
+    .party-details {
+	text-align: center;        
+	margin-bottom: 20px;
+        line-height: 1.5;
+    }
+    .party-name {
+        font-size: 14px;
+        font-weight: 600;
+        color: #1f272e;
+    }
+    .table-statement {
+        width: 100% !important;
+        table-layout: fixed;
+        border-collapse: collapse;
+        margin-bottom: 20px;
+    }
+    .table-statement th {
+        background-color: #f7fafc;
+        border-bottom: 1.5px solid #d1d8dd;
+        padding: 8px 6px;
+        font-weight: 600;
+        font-size: 10px;
+        text-transform: uppercase;
+        color: #526377;
+        white-space: nowrap;
+    }
+    .table-statement td {
+        padding: 7px 6px;
+        border-bottom: 1px solid #e2e8f0;
+        vertical-align: middle;
+    }
+    .date-col {
+        white-space: nowrap !important;
+    }
+    .text-right {
+        text-align: right;
+    }
+    .bold-row {
+        font-weight: 600;
+        background-color: #f8fafc;
+    }
+    .total-row {
+        font-weight: 700;
+        border-top: 2px solid #36414c;
+        border-bottom: 2px solid #36414c;
+        background-color: #edf2f7;
+    }
+    @media print {
+        body, .print-format, .table-statement {
+            width: 100% !important;
+        }
+        .table-statement th,
+        .total-row,
+        .bold-row {
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+    }
+</style>
+
+<div class="print-format">
+    <!-- Header -->
+    <div class="statement-header">
+        <div>
+            <h1 class="company-title">{%= filters.company %}</h1>
+            <div style="color: #64748b;">Customer Statement</div>
+        </div>
+        <div>
+            <h2 class="statement-title">Statement of Account</h2>
+            <div class="statement-meta">
+                Period: <strong>{%= frappe.datetime.str_to_user(filters.from_date) %}</strong> to <strong>{%= frappe.datetime.str_to_user(filters.to_date) %}</strong><br>
+                Currency: <strong>{%= filters.presentation_currency || "USD" %}</strong>
+            </div>
+        </div>
+    </div>
+
+    <!-- Customer Info -->
+    <div class="party-details">
+        <span style="color: #64748b; font-size: 10px; text-transform: uppercase;">Customer:</span>
+        <span class="party-name">
+            {%= (data.length > 1 && data[1].party_name) ? data[1].party_name : filters.customer %}
+        </span>
+    </div>
+
+    <!-- Statement Table -->
+    <table class="table-statement">
+        <thead>
+            <tr>
+                <th style="width: 13%;">Date</th>
+                <th style="width: 17%;">Voucher Type</th>
+                <th style="width: 25%;">Voucher No</th>
+                <th style="width: 15%;" class="text-right">Debit</th>
+                <th style="width: 15%;" class="text-right">Credit</th>
+                <th style="width: 15%;" class="text-right">Balance</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for (var i = 0; i < data.length; i++) { 
+                var row = data[i];
+                var acc = (row.account || "").replace(/'/g, "");
+                var is_opening = acc.indexOf("Opening") !== -1;
+                var is_total = acc.indexOf("Total") !== -1;
+                var is_closing = acc.indexOf("Closing") !== -1;
+                var is_summary = is_opening || is_total || is_closing;
+            %}
+                {% if (is_summary) { %}
+                    <tr class="{%= (is_total || is_closing) ? 'total-row' : 'bold-row' %}">
+                        <td colspan="3"><strong>{%= acc %}</strong></td>
+                        <td class="text-right">
+                            {%= (row.debit !== null && row.debit !== undefined && row.debit !== "") ? format_currency(row.debit, filters.presentation_currency || "USD") : "" %}
+                        </td>
+                        <td class="text-right">
+                            {%= (row.credit !== null && row.credit !== undefined && row.credit !== "") ? format_currency(row.credit, filters.presentation_currency || "USD") : "" %}
+                        </td>
+                        <td class="text-right">
+                            {%= (row.balance !== null && row.balance !== undefined && row.balance !== "") ? format_currency(row.balance, filters.presentation_currency || "USD") : "" %}
+                        </td>
+                    </tr>
+                {% } else { %}
+                    <tr>
+                        <td class="date-col">{%= row.posting_date ? frappe.datetime.str_to_user(row.posting_date) : "" %}</td>
+                        <td>{%= row.voucher_type || "" %}</td>
+                        <td>{%= row.voucher_no || "" %}</td>
+
+			<td class="text-right">
+                            {%= flt(row.debit) ? format_number(row.debit, null, 2) : "" %}
+                        </td>
+                        <td class="text-right">
+                            {%= flt(row.credit) ? format_number(row.credit, null, 2) : "" %}
+                        </td>
+                        <td class="text-right">
+			    {%= (row.balance !== null && row.balance !== undefined && row.balance !== "") ? format_number(row.balance, null, 2) : "" %}
+                        </td>
+
+                    </tr>
+                {% } %}
+            {% } %}
+        </tbody>
+    </table>
+</div>

@@ -280,15 +280,26 @@ scheduler_events = {
 # ]
 
 fixtures = [
-       {
-         "dt": "Custom Field", 
-         "filters":[
-             [
-                "module", "in", ["Stripe Plus", "ERPUSA"],
-			 ],
-        ]
-      },
+    {
+        "dt": "Custom Field",
+        "filters": [
+            [
+                "module", "in", ["Stripe Plus", "ERPUSA"]
+            ]
+        ],
+    },
+    {
+        "dt": "Print Format",
+        "filters": [
+            [
+                "name", "in", [
+                    "Customer Statement"  # Replace with the exact name of your Print Format document
+                ]
+            ]
+        ],
+    },
 ]
+
 
 portal_menu_items = [
     {
