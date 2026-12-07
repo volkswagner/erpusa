@@ -291,7 +291,7 @@ def create_payment_entry_from_stripe_invoice(invoice, subscription, reference_da
     )
     
     pe_doc.paid_to = account
-    pe_doc.mode_of_payment = frappe.db.get_value("Mode of Payment Account", {"default_account": pe_doc.paid_to}, "parent")
+    pe_doc.mode_of_payment = frappe.db.get_value("Subscription", mp_doc.associated_subscription, "mode_of_payment")
     pe_doc.reference_no = payment_intent
     pe_doc.reference_date = getdate()
     pe_doc.paid_amount = mp_doc.net_amount
