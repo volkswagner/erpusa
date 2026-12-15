@@ -1,4 +1,5 @@
 import frappe
+from frappe import _
 
 from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
 
@@ -10,3 +11,12 @@ class PaymentRequestOverride(PaymentRequest):
             return None
         
         return super().get_payment_url()
+
+    @frappe.whitelist()
+    def resend_payment_email(self):
+        if self.payment_url and self.status != "Paid":
+            self.send_email()
+            self.make_communication_entry()
+            frappe.msgprint(_("Payment Link resent successfully."))
+        else:
+            frappe.throw(_("Payment Link couldn't be sent."))

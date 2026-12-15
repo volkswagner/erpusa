@@ -46,6 +46,24 @@ frappe.ui.form.on("Payment Request", {
                 window.open(frm.doc.payment_url, "_blank");
             }, "Tools")
         }
+
+        if (
+           frm.doc.payment_request_type === "Inward" &&
+           frm.doc.payment_channel !== "Phone" &&
+           frm.doc.status !== "Paid" &&
+           !frm.is_new() &&
+           frm.doc.docstatus === 1
+        ) {
+            frm.remove_custom_button(__("Resend Payment Email"));
+            frm.add_custom_button(__("Resend Payment Email"), function() {
+                frm.call({
+                    method: "resend_payment_email",
+                    doc: frm.doc,
+                    freeze: true,
+                    freeze_message: __("Resending Payment Email")
+                });
+            });
+        }
     },
 
     payment_gateway_account: function (frm) {
