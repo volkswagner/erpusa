@@ -285,7 +285,7 @@ def validate_subscription_stripe_plus_fields(subscription, method=None):
     if not frappe.db.get_single_value("Stripe Plus Settings", "default_subscription_update_recipient"):
       frappe.throw(_("A default recipient for Subscription Update Emails is needed for autocharging with Stripe. Open Stripe Plus Settings and go to Subscription Tab to set the default recipient."))
     
-    if not subscription.stripe_subscription_id:
+    if not subscription.stripe_subscription_id and not subscription.email_queue:
       if not subscription.user_account_representative:
         frappe.throw(_("User Account Representative is required to enable autocharging through Stripe."))
       
